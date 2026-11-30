@@ -44,6 +44,10 @@ public class CommonEvents {
         boolean isMonster = mob.getType().getCategory() == MobCategory.MONSTER;
         boolean isForced = FORCED_ATTACKERS.contains(BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()));
         boolean hasRangedWeapon = WeaponClassifier.isHoldingRangedWeapon(mob);
+        boolean scorchedGuns = WeaponClassifier.isHoldingScorchedGunsWeapon(mob);
+        if (scorchedGuns) {
+            removeVanillaRangedGoals(mob);
+        }
         boolean naturalShooter = WeaponClassifier.isNaturalShooter(mob);
         if (!isMonster && !isForced && !hasRangedWeapon && !naturalShooter) return;
 
@@ -68,6 +72,17 @@ public class CommonEvents {
         }
         if (!hasGoal(mob, MeleeAttackSubLevelGoal.class)) {
             mob.goalSelector.addGoal(3, new MeleeAttackSubLevelGoal(mob, 1.0D, targetGoal));
+        }
+    }
+
+    private static void removeVanillaRangedGoals(Mob mob) {
+        for (var wrapped : java.util.List.copyOf(mob.goalSelector.getAvailableGoals())) {
+            String name = wrapped.getGoal().getClass().getName();
+            if (name.equals("net.minecraft.world.entity.ai.goal.BowAttackGoal")
+                    || name.equals("net.minecraft.world.entity.ai.goal.CrossbowAttackGoal")
+                    || name.equals("net.minecraft.world.entity.ai.goal.RangedAttackGoal")) {
+                mob.goalSelector.removeGoal(wrapped.getGoal());
+            }
         }
     }
 

@@ -167,10 +167,8 @@ public class ClientEvents {
             if (state == null || state.isAir()
                     || state.is(com.FrogPlay.sablemobbreaker.block.ModBlocks.BROKEN_BLOCK.get())) continue;
 
-            float damageFraction = 1.0F - (float) data.hp() / (float) data.maxHp();
-            // Minecraft's first crack texture is destroy_stage_0. Keep it visible
-            // even when a block has lost only a single HP.
-            int progress = (int) Math.floor(damageFraction * 10.0F);
+            double damagedFraction = 1.0D - (double) data.hp() / (double) data.maxHp();
+            int progress = (int) Math.ceil(damagedFraction * 10.0D) - 1;
             progress = Math.max(0, Math.min(9, progress));
 
             ResourceLocation texture = ResourceLocation.withDefaultNamespace("textures/block/destroy_stage_" + progress + ".png");
@@ -226,31 +224,18 @@ public class ClientEvents {
             subLevel = subHit.subLevel();
             targetPos = subHit.localPos();
             targetState = subHit.state();
-            if (!WeldGeometry.isEligible(targetState)) {
-                clientWeldTrace.clear();
-                clientWeldAssembly = "";
-                return;
-            }
+            if (!WeldGeometry.isEligible(targetState)) return;
         } else if (mc.hitResult instanceof BlockHitResult hit) {
             targetPos = hit.getBlockPos();
             targetState = mc.level.getBlockState(targetPos);
         }
 
-        if (targetPos == null) {
-            clientWeldTrace.clear();
-            clientWeldAssembly = "";
-            return;
-        }
+        if (targetPos == null) return;
         var blocks = WeldGeometry.findAssembly(mc.level, subLevel, targetPos);
-        if (blocks.isEmpty()) {
-            clientWeldTrace.clear();
-            clientWeldAssembly = "";
-            return;
-        }
+        if (blocks.isEmpty()) return;
 
         String key = (subLevel == null ? "world" : subLevel.getUniqueId().toString()) + ":"
-                + blocks.stream().mapToLong(BlockPos::asLong).min().orElse(0L)
-                + ":target:" + targetPos.asLong() + ":" + welding;
+                + targetPos.asLong() + ":" + welding;
         if (!key.equals(clientWeldAssembly)) {
             clientWeldAssembly = key;
             clientWeldTrace.clear();
@@ -258,9 +243,7 @@ public class ClientEvents {
 
         Vec3 eye = subLevel == null ? mc.player.getEyePosition()
                 : subLevel.logicalPose().transformPositionInverse(mc.player.getEyePosition());
-        // Draw the contour around the selected door/trapdoor itself. Do not outline
-        // the large bounding box of every connected door in the assembly.
-        AABB box = WeldGeometry.boundsAt(mc.level, subLevel, targetPos);
+        AABB box = WeldGeometry.targetBounds(mc.level, subLevel, targetPos);
         Vec3[][] localEdges = WeldGeometry.visibleFaceEdges(box, eye);
         Vec3 rayEnd = subLevel == null
                 ? eye.add(mc.player.getLookAngle().scale(6.0D))
@@ -442,7 +425,6 @@ public class ClientEvents {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
 
-        // Clean stale entries for every player, not only players wearing Engineer's Goggles.
         var stale = new ArrayList<BlockHealthClientData.Key>();
         for (var key : BlockHealthClientData.getAll().keySet()) {
             BlockState state = SableMobBreakerClient.getBlockStateAt(key.subLevelId(), key.x(), key.y(), key.z());

@@ -11,6 +11,7 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.PathfinderMob;
 import net.minecraft.world.entity.ai.goal.Goal;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.item.BowItem;
@@ -25,6 +26,8 @@ import net.minecraft.world.phys.Vec3;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Method;
 
 public class SubLevelRangedAttackGoal extends Goal {
     private final Mob mob;
@@ -44,6 +47,13 @@ public class SubLevelRangedAttackGoal extends Goal {
     private ArmorStand virtualTarget;
     private Vec3 approachPoint;
     private int pathRefreshTicks;
+    // SCguns owns its complete firearm pipeline (ammo, cooldown, projectile type and recoil).
+    // Delegate to the same AI goal SCguns uses for its Guard Villagers compatibility.
+    private Object scgunsAttackGoal;
+    private Method scgunsStartMethod;
+    private Method scgunsTickMethod;
+    private Method scgunsStopMethod;
+    private boolean scgunsGoalStarted;
 
     public SubLevelRangedAttackGoal(Mob mob, double searchRadius, double attackRange, int fireCooldownTicks) {
         this.mob = mob;
@@ -84,21 +94,28 @@ public class SubLevelRangedAttackGoal extends Goal {
         retargetTimer = 0;
         drawTicks = 0;
         drawing = false;
-        if (nativeRangedAi || mob instanceof net.minecraft.world.entity.monster.RangedAttackMob) {
+        if (nativeRangedAi || mob instanceof net.minecraft.world.entity.monster.RangedAttackMob
+                || WeaponClassifier.isHoldingScorchedGunsWeapon(mob)) {
 
             virtualTarget = EntityType.ARMOR_STAND.create(mob.level());
             if (virtualTarget != null) {
                 virtualTarget.setInvisible(true);
                 virtualTarget.setNoGravity(true);
                 virtualTarget.setNoBasePlate(true);
-                if (nativeRangedAi) mob.setTarget(virtualTarget);
+                if (nativeRangedAi || WeaponClassifier.isHoldingScorchedGunsWeapon(mob)) {
+                    mob.setTarget(virtualTarget);
+                }
                 moveVirtualTarget();
+                if (WeaponClassifier.isHoldingScorchedGunsWeapon(mob)) {
+                    initializeScgunsAttackGoal();
+                }
             }
         }
     }
 
     @Override
     public void stop() {
+        stopScgunsAttackGoal();
         if (mob.getTarget() == virtualTarget) mob.setTarget(null);
         if (virtualTarget != null) {
             virtualTarget.discard();
@@ -127,6 +144,14 @@ public class SubLevelRangedAttackGoal extends Goal {
 
         Vec3 targetPos = SubLevelTargetHelper.localToWorld(targetSubLevel, targetLocalPos);
         approachPoint = calculateApproachPoint();
+        if (WeaponClassifier.isHoldingScorchedGunsWeapon(mob)) {
+            if (virtualTarget == null) return;
+            Vec3 aim = approachPoint == null ? targetPos : approachPoint;
+            virtualTarget.setPos(aim.x, aim.y, aim.z);
+            mob.setTarget(virtualTarget);
+            tickScgunsAttackGoal();
+            return;
+        }
         if (nativeRangedAi) {
             if (virtualTarget == null) return;
             if (mob.getTarget() != null && mob.getTarget() != virtualTarget && mob.getTarget().isAlive()) return;
@@ -183,6 +208,60 @@ public class SubLevelRangedAttackGoal extends Goal {
             return;
         }
         fireHeldVanillaWeapon(targetPos);
+    }
+
+    private void initializeScgunsAttackGoal() {
+        if (scgunsAttackGoal != null || !(mob instanceof PathfinderMob pathfinderMob)) return;
+        ItemStack gun = mob.getMainHandItem();
+        if (!WeaponClassifier.isScorchedGunsWeapon(gun)) {
+
+            return;
+        }
+        try {
+            Class<?> goalClass = Class.forName(
+                    "top.ribs.scguns.compat.guardvillagers.GuardGunAttackGoal",
+                    true, gun.getItem().getClass().getClassLoader());
+            Constructor<?> constructor = goalClass.getDeclaredConstructor(
+                    PathfinderMob.class, ItemStack.class, int.class, float.class);
+            constructor.setAccessible(true);
+            scgunsAttackGoal = constructor.newInstance(pathfinderMob, gun, 4, 1.0F);
+            scgunsStartMethod = goalClass.getMethod("start");
+            scgunsTickMethod = goalClass.getMethod("tick");
+            scgunsStopMethod = goalClass.getMethod("stop");
+            scgunsStartMethod.invoke(scgunsAttackGoal);
+            scgunsGoalStarted = true;
+        } catch (ReflectiveOperationException | LinkageError ignored) {
+
+            scgunsAttackGoal = null;
+            scgunsStartMethod = null;
+            scgunsTickMethod = null;
+            scgunsStopMethod = null;
+            scgunsGoalStarted = false;
+        }
+    }
+
+    private void tickScgunsAttackGoal() {
+        if (scgunsAttackGoal == null) initializeScgunsAttackGoal();
+        if (scgunsAttackGoal == null || !scgunsGoalStarted) return;
+        try {
+            scgunsTickMethod.invoke(scgunsAttackGoal);
+        } catch (ReflectiveOperationException | LinkageError ignored) {
+            stopScgunsAttackGoal();
+        }
+    }
+
+    private void stopScgunsAttackGoal() {
+        if (scgunsAttackGoal != null && scgunsGoalStarted && scgunsStopMethod != null) {
+            try {
+                scgunsStopMethod.invoke(scgunsAttackGoal);
+            } catch (ReflectiveOperationException | LinkageError ignored) {
+            }
+        }
+        scgunsAttackGoal = null;
+        scgunsStartMethod = null;
+        scgunsTickMethod = null;
+        scgunsStopMethod = null;
+        scgunsGoalStarted = false;
     }
 
     private void fireHeldVanillaWeapon(Vec3 targetPos) {
