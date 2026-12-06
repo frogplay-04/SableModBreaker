@@ -20,6 +20,8 @@ import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
@@ -168,12 +170,17 @@ public class ClientEvents {
                     || state.is(com.FrogPlay.sablemobbreaker.block.ModBlocks.BROKEN_BLOCK.get())) continue;
 
             double damagedFraction = 1.0D - (double) data.hp() / (double) data.maxHp();
+            // Stage 0 appears after the first HP is lost; keep the mapping aligned
+            // with vanilla's destroy-stage 0..9 progression.
             int progress = (int) Math.ceil(damagedFraction * 10.0D) - 1;
             progress = Math.max(0, Math.min(9, progress));
 
-            ResourceLocation texture = ResourceLocation.withDefaultNamespace("textures/block/destroy_stage_" + progress + ".png");
-            RenderType type = RenderType.entityTranslucent(texture);
-            VertexConsumer vc = buffer.getBuffer(type);
+            // Destruction stages are sprites inside the block atlas in modern Minecraft.
+            // Binding the standalone texture path with entityTranslucent does not reliably
+            // resolve the atlas sprite, which made HP cracks invisible on Sable sub-levels.
+            ResourceLocation crackSpriteId = ResourceLocation.withDefaultNamespace("block/destroy_stage_" + progress);
+            TextureAtlasSprite crackSprite = mc.getTextureAtlas(TextureAtlas.LOCATION_BLOCKS).apply(crackSpriteId);
+            VertexConsumer vc = buffer.getBuffer(RenderType.crumbling(crackSprite.atlasLocation()));
 
             poseStack.pushPose();
             Matrix4f subLevelTransform = clientSubLevel.getRenderData()
@@ -183,7 +190,7 @@ public class ClientEvents {
             poseStack.last().normal().mul(subLevelTransform.normal(new Matrix3f()));
             poseStack.translate(key.x(), key.y(), key.z());
 
-            renderBlockCrackOverlay(poseStack, vc, state, mc.level, new BlockPos(key.x(), key.y(), key.z()));
+            renderBlockCrackOverlay(poseStack, vc, crackSprite);
 
             poseStack.popPose();
         }
@@ -288,37 +295,35 @@ public class ClientEvents {
     }
 
     private static void renderBlockCrackOverlay(PoseStack poseStack, VertexConsumer vc,
-                                                BlockState state, Level level, BlockPos pos) {
+                                                TextureAtlasSprite sprite) {
         Matrix4f matrix = poseStack.last().pose();
         PoseStack.Pose pose = poseStack.last();
         int light = LightTexture.FULL_BRIGHT;
-        int alpha = 220;
+        int alpha = 255;
 
-        var shape = state.getShape(level, pos);
-        var boxes = shape.toAabbs();
-        if (boxes.isEmpty()) {
-            boxes = java.util.List.of(new AABB(0.0D, 0.0D, 0.0D, 1.0D, 1.0D, 1.0D));
-        }
+        // The overlay follows the block's local unit cube. Querying the main world
+        // Level with a sub-level-local BlockPos can return an unrelated block shape.
+        float x0 = 0.001F, y0 = 0.001F, z0 = 0.001F;
+        float x1 = 0.999F, y1 = 0.999F, z1 = 0.999F;
+        float u0 = sprite.getU0(), v0 = sprite.getV0();
+        float u1 = sprite.getU1(), v1 = sprite.getV1();
 
-        for (AABB box : boxes) {
-            float x0 = (float) box.minX;
-            float y0 = (float) box.minY;
-            float z0 = (float) box.minZ;
-            float x1 = (float) box.maxX;
-            float y1 = (float) box.maxY;
-            float z1 = (float) box.maxZ;
-
-            addCrackQuad(vc, matrix, pose, light, alpha, x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, 0, 0, -1);
-            addCrackQuad(vc, matrix, pose, light, alpha, x1, y0, z1, x0, y0, z1, x0, y1, z1, x1, y1, z1, 0, 0, 1);
-            addCrackQuad(vc, matrix, pose, light, alpha, x0, y0, z1, x0, y0, z0, x0, y1, z0, x0, y1, z1, -1, 0, 0);
-            addCrackQuad(vc, matrix, pose, light, alpha, x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0, 1, 0, 0);
-            addCrackQuad(vc, matrix, pose, light, alpha, x0, y0, z1, x1, y0, z1, x1, y0, z0, x0, y0, z0, 0, -1, 0);
-            addCrackQuad(vc, matrix, pose, light, alpha, x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, 0, 1, 0);
-        }
+        addCrackQuad(vc, matrix, pose, light, alpha, u0, v0, u1, v1,
+                x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, 0, 0, -1);
+        addCrackQuad(vc, matrix, pose, light, alpha, u0, v0, u1, v1,
+                x1, y0, z1, x0, y0, z1, x0, y1, z1, x1, y1, z1, 0, 0, 1);
+        addCrackQuad(vc, matrix, pose, light, alpha, u0, v0, u1, v1,
+                x0, y0, z1, x0, y0, z0, x0, y1, z0, x0, y1, z1, -1, 0, 0);
+        addCrackQuad(vc, matrix, pose, light, alpha, u0, v0, u1, v1,
+                x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0, 1, 0, 0);
+        addCrackQuad(vc, matrix, pose, light, alpha, u0, v0, u1, v1,
+                x0, y0, z1, x1, y0, z1, x1, y0, z0, x0, y0, z0, 0, -1, 0);
+        addCrackQuad(vc, matrix, pose, light, alpha, u0, v0, u1, v1,
+                x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, 0, 1, 0);
     }
 
     private static void addCrackQuad(VertexConsumer vc, Matrix4f matrix, PoseStack.Pose pose,
-                                     int light, int alpha,
+                                     int light, int alpha, float u0, float v0, float u1, float v1,
                                      float x0, float y0, float z0,
                                      float x1, float y1, float z1,
                                      float x2, float y2, float z2,
@@ -332,13 +337,13 @@ public class ClientEvents {
         x2 += offsetX; y2 += offsetY; z2 += offsetZ;
         x3 += offsetX; y3 += offsetY; z3 += offsetZ;
 
-        vc.addVertex(matrix, x0, y0, z0).setColor(255, 255, 255, alpha).setUv(0, 1)
+        vc.addVertex(matrix, x0, y0, z0).setColor(255, 255, 255, alpha).setUv(u0, v1)
                 .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, nx, ny, nz);
-        vc.addVertex(matrix, x1, y1, z1).setColor(255, 255, 255, alpha).setUv(1, 1)
+        vc.addVertex(matrix, x1, y1, z1).setColor(255, 255, 255, alpha).setUv(u1, v1)
                 .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, nx, ny, nz);
-        vc.addVertex(matrix, x2, y2, z2).setColor(255, 255, 255, alpha).setUv(1, 0)
+        vc.addVertex(matrix, x2, y2, z2).setColor(255, 255, 255, alpha).setUv(u1, v0)
                 .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, nx, ny, nz);
-        vc.addVertex(matrix, x3, y3, z3).setColor(255, 255, 255, alpha).setUv(0, 0)
+        vc.addVertex(matrix, x3, y3, z3).setColor(255, 255, 255, alpha).setUv(u0, v0)
                 .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, nx, ny, nz);
     }
 
@@ -425,6 +430,7 @@ public class ClientEvents {
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
 
+        // Clean stale entries for every player, not only players wearing Engineer's Goggles.
         var stale = new ArrayList<BlockHealthClientData.Key>();
         for (var key : BlockHealthClientData.getAll().keySet()) {
             BlockState state = SableMobBreakerClient.getBlockStateAt(key.subLevelId(), key.x(), key.y(), key.z());

@@ -46,6 +46,9 @@ public class CommonEvents {
         boolean hasRangedWeapon = WeaponClassifier.isHoldingRangedWeapon(mob);
         boolean scorchedGuns = WeaponClassifier.isHoldingScorchedGunsWeapon(mob);
         if (scorchedGuns) {
+            // A skeleton's vanilla BowAttackGoal calls performRangedAttack(), which
+            // creates AbstractArrow. That is invalid for a SCguns firearm and
+            // caused the reported "Invalid weapon firing an arrow" crash.
             removeVanillaRangedGoals(mob);
         }
         boolean naturalShooter = WeaponClassifier.isNaturalShooter(mob);

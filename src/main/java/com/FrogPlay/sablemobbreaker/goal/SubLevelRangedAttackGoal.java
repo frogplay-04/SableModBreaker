@@ -47,8 +47,7 @@ public class SubLevelRangedAttackGoal extends Goal {
     private ArmorStand virtualTarget;
     private Vec3 approachPoint;
     private int pathRefreshTicks;
-    // SCguns owns its complete firearm pipeline (ammo, cooldown, projectile type and recoil).
-    // Delegate to the same AI goal SCguns uses for its Guard Villagers compatibility.
+
     private Object scgunsAttackGoal;
     private Method scgunsStartMethod;
     private Method scgunsTickMethod;
@@ -185,6 +184,7 @@ public class SubLevelRangedAttackGoal extends Goal {
                 cooldown--;
                 return;
             }
+
             rangedMob.performRangedAttack(virtualTarget, 1.0F);
             mob.swing(InteractionHand.MAIN_HAND);
             cooldown = fireCooldownTicks;

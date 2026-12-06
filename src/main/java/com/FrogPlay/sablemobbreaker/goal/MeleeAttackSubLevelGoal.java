@@ -110,8 +110,13 @@ public class MeleeAttackSubLevelGoal extends Goal {
                     }
                 }
 
-                float damage = (float) this.mob.getAttributeValue(Attributes.ATTACK_DAMAGE);
-                SubLevelDamageHelper.damageBlock(this.mob.level(), target, hitPos, Math.round(damage));
+                // Some modded mobs (including SCguns creatures) do not define ATTACK_DAMAGE.
+                // AttributeMap#getValue throws when the attribute is absent, so use a safe
+                // fallback instead of crashing the server tick.
+                var attackDamage = this.mob.getAttribute(Attributes.ATTACK_DAMAGE);
+                float damage = attackDamage != null ? (float) attackDamage.getValue() : 1.0F;
+                int blockDamage = Math.max(1, Math.round(damage));
+                SubLevelDamageHelper.damageBlock(this.mob.level(), target, hitPos, blockDamage);
 
                 this.mob.swing(InteractionHand.MAIN_HAND);
                 this.mob.level().playSound(null, this.mob.getX(), this.mob.getY(), this.mob.getZ(),

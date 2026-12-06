@@ -277,6 +277,7 @@ public class WeldingTorchHandler {
                 }
             }
 
+            // Plasma cutter: same periodic close-range damage as the welding torch.
             if (player.tickCount % 10 == 0) {
                 List<LivingEntity> entities = level.getEntitiesOfClass(
                         LivingEntity.class,
@@ -336,6 +337,8 @@ public class WeldingTorchHandler {
                 }
             }
             {
+                // Sable raycast must also work when the player is already inside
+                // the sub-level bounds (for example, standing on the construction).
                 SubLevelRaycast.Hit subLevelHit = SubLevelRaycast.trace(
                         level, eyePos, lookVec, 4.5D,
                         state -> !state.isAir()
@@ -378,7 +381,8 @@ public class WeldingTorchHandler {
                                     || currentState.getDestroySpeed(subLevelChunk, data.subLevelLocalPos) < 0.0F) {
                                 hitSomething = false;
                             } else {
-
+                                // Sable-конструкции получают тот же учёт HP, что и при ударах мобов.
+                                // Один импульс плазмореза снимает ровно 5 HP.
                                 Vec3 blockCenterWorld = data.subLevel.logicalPose().transformPosition(
                                         new Vec3(data.subLevelLocalPos.getX() + 0.5,
                                                 data.subLevelLocalPos.getY() + 0.5,
@@ -401,6 +405,7 @@ public class WeldingTorchHandler {
                         hitSomething = false;
                     }
                 } else {
+                    // Тот же ванильный расчёт, который Minecraft использует при добыче блоков.
                     float destroyProgress = data.state.getDestroyProgress(player, level, data.pos);
                     if (destroyProgress > 0.0F && Float.isFinite(destroyProgress)) {
                         data.progress += destroyProgress;
@@ -408,7 +413,8 @@ public class WeldingTorchHandler {
 
                     if (level instanceof ServerLevel serverLevel) {
                         if (data.progress > 0.0F) {
-
+                            // Match vanilla's destroy-progress stage indexing (0..9).
+                            // Stage 0 is visible immediately after mining begins.
                             int stage = Math.min(9, Math.max(0, (int) (data.progress * 10.0F) - 1));
                             serverLevel.destroyBlockProgress(player.getId(), data.pos, stage);
                         }
@@ -529,6 +535,7 @@ public class WeldingTorchHandler {
                 int maxHp = BlockHealthManager.getMaxHp(state, be);
                 int currentHp = BlockHealthManager.getHp(subId, localPos.getX(), localPos.getY(), localPos.getZ(), state, be);
                 candidate = currentHp < maxHp;
+                // An intact block blocks the repair ray; do not repair through walls.
                 if (!candidate) break;
             }
             if (!candidate) continue;
@@ -622,7 +629,7 @@ public class WeldingTorchHandler {
 
         int localX = plotGridBlockPos.getX() & 15;
         int localZ = plotGridBlockPos.getZ() & 15;
-
+        // LevelChunk APIs use absolute plot coordinates; only LevelChunkSection uses x/z masked to 0..15.
         BlockPos blockInChunk = plotGridBlockPos.immutable();
         BlockState state = chunk.getBlockState(blockInChunk);
         BlockEntity blockEntity = chunk.getBlockEntity(blockInChunk);

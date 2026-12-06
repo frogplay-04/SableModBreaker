@@ -131,6 +131,8 @@ public final class DoorWeldHandler {
             }
 
             String subLevelKey = targetSubLevel == null ? "world" : targetSubLevel.getUniqueId().toString();
+            // The trace belongs to the exact door/trapdoor block under the crosshair.
+            // The resulting weld operation still applies to the complete connected assembly.
             String assemblyKey = level.dimension().location() + ":" + subLevelKey + ":"
                     + targetPos.asLong();
 

@@ -45,6 +45,13 @@ public class SubLevelDamageHelper {
             if (!(level instanceof ServerLevel serverLevel)) return false;
 
             Vec3 localPos = subLevel.logicalPose().transformPositionInverse(worldPos);
+            // Exact hits are supplied from a transformed block center. Floating-point
+            // inverse transforms can return e.g. 12.499999999 instead of 12.5;
+            // BlockPos.containing would then select the neighbouring block. Nudge
+            // exact center samples inward before converting to block coordinates.
+            if (exact) {
+                localPos = localPos.add(1.0E-4D, 1.0E-4D, 1.0E-4D);
+            }
             BlockPos centerPos = BlockPos.containing(localPos.x, localPos.y, localPos.z);
             int chunkY = centerPos.getY();
             if (chunkY < level.getMinBuildHeight() || chunkY >= level.getMaxBuildHeight()) return false;
@@ -198,6 +205,8 @@ public class SubLevelDamageHelper {
         try {
             if (subLevel == null || subLevel.isRemoved()) return true;
             Vec3 localPos = subLevel.logicalPose().transformPositionInverse(worldPos);
+            // This method receives an arbitrary world hit position, not an exact
+            // transformed block-center sample. Do not apply the exact-hit nudge here.
             BlockPos centerPos = BlockPos.containing(localPos.x, localPos.y, localPos.z);
             SubLevelContainer container = SubLevelContainer.getContainer(level);
             if (container == null) return true;
