@@ -147,12 +147,11 @@ public class ClientEvents {
 
     @SubscribeEvent
     public static void onRenderLevel(RenderLevelStageEvent event) {
-        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_LEVEL) return;
+        if (event.getStage() != RenderLevelStageEvent.Stage.AFTER_PARTICLES) return;
 
         Minecraft mc = Minecraft.getInstance();
         if (mc.level == null) return;
 
-        PoseStack poseStack = event.getPoseStack();
         Vec3 cam = event.getCamera().getPosition();
 
         MultiBufferSource.BufferSource buffer = mc.renderBuffers().bufferSource();
@@ -180,26 +179,25 @@ public class ClientEvents {
             // resolve the atlas sprite, which made HP cracks invisible on Sable sub-levels.
             ResourceLocation crackSpriteId = ResourceLocation.withDefaultNamespace("block/destroy_stage_" + progress);
             TextureAtlasSprite crackSprite = mc.getTextureAtlas(TextureAtlas.LOCATION_BLOCKS).apply(crackSpriteId);
-            VertexConsumer vc = buffer.getBuffer(RenderType.crumbling(crackSprite.atlasLocation()));
+            VertexConsumer vc = buffer.getBuffer(RenderType.crumbling(TextureAtlas.LOCATION_BLOCKS));
 
-            poseStack.pushPose();
+            // Keep this overlay's matrix isolated from other renderers that may have
+            // modified the event pose stack. Sable's transform is already camera-relative.
+            PoseStack crackPoseStack = new PoseStack();
             Matrix4f subLevelTransform = clientSubLevel.getRenderData()
                     .getTransformation(cam.x, cam.y, cam.z);
+            crackPoseStack.last().pose().mul(subLevelTransform);
+            crackPoseStack.last().normal().mul(subLevelTransform.normal(new Matrix3f()));
+            crackPoseStack.translate(key.x(), key.y(), key.z());
 
-            poseStack.last().pose().mul(subLevelTransform);
-            poseStack.last().normal().mul(subLevelTransform.normal(new Matrix3f()));
-            poseStack.translate(key.x(), key.y(), key.z());
-
-            renderBlockCrackOverlay(poseStack, vc, crackSprite);
-
-            poseStack.popPose();
+            renderBlockCrackOverlay(crackPoseStack, vc, crackSprite);
         }
 
-        renderWeldOutline(mc, poseStack, cam, buffer);
+        renderWeldOutline(mc, cam, buffer);
         buffer.endBatch();
     }
 
-    private static void renderWeldOutline(Minecraft mc, PoseStack poseStack, Vec3 camera, MultiBufferSource.BufferSource buffer) {
+    private static void renderWeldOutline(Minecraft mc, Vec3 camera, MultiBufferSource.BufferSource buffer) {
         if (mc.player == null || mc.level == null) {
             clientWeldTrace.clear();
             clientWeldAssembly = "";
@@ -259,6 +257,21 @@ public class ClientEvents {
 
         boolean tracing = rightUseDown;
         final int samples = 12;
+        // Match Sable's interpolated render transform. The logical pose used for
+        // selection can be a tick behind the pose used to draw the submarine; using
+        // it for the outline makes the trace drift away from doors/trapdoors.
+        PoseStack outlinePoseStack = new PoseStack();
+        boolean transformedSubLevel = subLevel instanceof ClientSubLevel;
+        if (transformedSubLevel) {
+            ClientSubLevel clientSubLevel = (ClientSubLevel) subLevel;
+            Matrix4f transform = clientSubLevel.getRenderData()
+                    .getTransformation(camera.x, camera.y, camera.z);
+            outlinePoseStack.last().pose().mul(transform);
+            outlinePoseStack.last().normal().mul(transform.normal(new Matrix3f()));
+        } else {
+            outlinePoseStack.translate(-camera.x, -camera.y, -camera.z);
+        }
+        Matrix4f matrix = outlinePoseStack.last().pose();
         com.mojang.blaze3d.systems.RenderSystem.lineWidth(4.0F);
         for (int edge = 0; edge < localEdges.length; edge++) {
             Vec3 a = localEdges[edge][0], b = localEdges[edge][1];
@@ -273,13 +286,12 @@ public class ClientEvents {
                 }
                 int color = clientWeldTrace.get(edge * samples + sample)
                         ? (welding ? 0xFF35E66B : 0xFFFF8B35) : 0xF0FFFFFF;
-                Vec3 worldP0 = subLevel == null ? p0 : subLevel.logicalPose().transformPosition(p0);
-                Vec3 worldP1 = subLevel == null ? p1 : subLevel.logicalPose().transformPosition(p1);
+                // For sub-level doors, the pose matrix above already transforms
+                // local coordinates into camera-relative world coordinates.
                 VertexConsumer lines = buffer.getBuffer(RenderType.lines());
-                Matrix4f matrix = poseStack.last().pose();
-                lines.addVertex(matrix, (float)(worldP0.x-camera.x), (float)(worldP0.y-camera.y), (float)(worldP0.z-camera.z))
+                lines.addVertex(matrix, (float) p0.x, (float) p0.y, (float) p0.z)
                         .setColor((color >> 16) & 255, (color >> 8) & 255, color & 255, (color >>> 24) & 255).setNormal(0, 1, 0);
-                lines.addVertex(matrix, (float)(worldP1.x-camera.x), (float)(worldP1.y-camera.y), (float)(worldP1.z-camera.z))
+                lines.addVertex(matrix, (float) p1.x, (float) p1.y, (float) p1.z)
                         .setColor((color >> 16) & 255, (color >> 8) & 255, color & 255, (color >>> 24) & 255).setNormal(0, 1, 0);
             }
         }
@@ -337,13 +349,16 @@ public class ClientEvents {
         x2 += offsetX; y2 += offsetY; z2 += offsetZ;
         x3 += offsetX; y3 += offsetY; z3 += offsetZ;
 
+        // The six quads are authored with their first three vertices in the
+        // opposite winding from their outward normals. Reverse the order here so
+        // the block-crumbling render type does not cull every crack face.
         vc.addVertex(matrix, x0, y0, z0).setColor(255, 255, 255, alpha).setUv(u0, v1)
                 .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, nx, ny, nz);
-        vc.addVertex(matrix, x1, y1, z1).setColor(255, 255, 255, alpha).setUv(u1, v1)
+        vc.addVertex(matrix, x3, y3, z3).setColor(255, 255, 255, alpha).setUv(u0, v0)
                 .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, nx, ny, nz);
         vc.addVertex(matrix, x2, y2, z2).setColor(255, 255, 255, alpha).setUv(u1, v0)
                 .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, nx, ny, nz);
-        vc.addVertex(matrix, x3, y3, z3).setColor(255, 255, 255, alpha).setUv(u0, v0)
+        vc.addVertex(matrix, x1, y1, z1).setColor(255, 255, 255, alpha).setUv(u1, v1)
                 .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, nx, ny, nz);
     }
 

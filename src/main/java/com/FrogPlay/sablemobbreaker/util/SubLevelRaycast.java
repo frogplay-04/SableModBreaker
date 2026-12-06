@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.VoxelShape;
+import net.minecraft.world.phys.shapes.CollisionContext;
 
 import java.util.function.Predicate;
 
@@ -126,7 +127,10 @@ public final class SubLevelRaycast {
                     continue;
                 }
 
-                VoxelShape shape = state.getShape(level, localPos);
+                // Shape queries must use the sub-level's plot chunk. Using the root
+                // world with plot-local coordinates can return an unrelated block's
+                // outline (or an empty shape), breaking door targeting and tool rays.
+                VoxelShape shape = state.getShape(chunk, localPos, CollisionContext.empty());
 
                 BlockHitResult shapeHit = shape.clip(
                         localStart,
@@ -136,8 +140,9 @@ public final class SubLevelRaycast {
 
                 if (shapeHit == null) {
                     VoxelShape collisionShape = state.getCollisionShape(
-                            level,
-                            localPos
+                            chunk,
+                            localPos,
+                            CollisionContext.empty()
                     );
 
                     shapeHit = collisionShape.clip(

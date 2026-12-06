@@ -99,9 +99,25 @@ public final class WeldGeometry {
         return new Vec3[][]{{a,c},{c,d},{d,e},{e,a}};
     }
 
+    /** Resolve collision/outline geometry against the same block storage that supplied the state. */
+    private static VoxelShape getShape(Level level, SubLevel subLevel, BlockPos pos, BlockState state) {
+        if (subLevel == null) {
+            return state.getShape(level, pos, CollisionContext.empty());
+        }
+        SubLevelContainer container = SubLevelContainer.getContainer(level);
+        if (container == null) return net.minecraft.world.phys.shapes.Shapes.empty();
+        ChunkPos chunkPos = new ChunkPos(pos.getX() >> 4, pos.getZ() >> 4);
+        if (!container.inBounds(chunkPos)) return net.minecraft.world.phys.shapes.Shapes.empty();
+        LevelChunk chunk = container.getChunk(chunkPos);
+        return chunk == null
+                ? net.minecraft.world.phys.shapes.Shapes.empty()
+                : state.getShape(chunk, pos, CollisionContext.empty());
+    }
+
+    /** Bounds of the exact door/trapdoor block under the crosshair, not its connected assembly. */
     public static AABB targetBounds(Level level, SubLevel subLevel, BlockPos target) {
         BlockState state = getBlockState(level, subLevel, target);
-        VoxelShape shape = state.getShape(level, target, CollisionContext.empty());
+        VoxelShape shape = getShape(level, subLevel, target, state);
         AABB result = null;
         for (AABB local : shape.toAabbs()) {
             AABB world = local.move(target);
@@ -120,7 +136,7 @@ public final class WeldGeometry {
         AABB result = null;
         for (BlockPos pos : blocks) {
             BlockState state = getBlockState(level, subLevel, pos);
-            VoxelShape shape = state.getShape(level, pos, CollisionContext.empty());
+            VoxelShape shape = getShape(level, subLevel, pos, state);
             for (AABB local : shape.toAabbs()) {
                 AABB world = local.move(pos);
                 result = result == null ? world : result.minmax(world);

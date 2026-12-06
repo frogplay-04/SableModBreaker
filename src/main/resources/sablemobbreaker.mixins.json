@@ -5,16 +5,17 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "CrackUtilMixin",
+    "SubmarinePressureSystemMixin",
+    "SableCollisionDamageMixin",
     "CompartmentTrackerMixin",
-    "LevelAabbMixin",
-    "DoorBlockMixin",
-    "TrapDoorBlockMixin"
-  ],
-  "client": [
     "client.SableBlockUpdateMixin",
     "client.ClientLevelSetBlockMixin",
+    "LevelAabbMixin",
+    "DoorBlockMixin",
+    "TrapDoorBlockMixin",
     "client.ClientChunkLoadMixin"
   ],
+  "client": [],
   "injectors": {
     "defaultRequire": 0
   }

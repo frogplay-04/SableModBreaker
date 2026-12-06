@@ -13,6 +13,7 @@ import com.FrogPlay.sablemobbreaker.item.WeldingTorchItem;
 import com.FrogPlay.sablemobbreaker.network.BlockHealthSyncPacket;
 import com.FrogPlay.sablemobbreaker.network.RepairHpNoticePacket;
 import com.FrogPlay.sablemobbreaker.util.BlockHealthManager;
+import com.FrogPlay.sablemobbreaker.util.DeepSeasCompat;
 import com.FrogPlay.sablemobbreaker.util.SubLevelDamageHelper;
 import com.FrogPlay.sablemobbreaker.util.SubLevelRaycast;
 import com.FrogPlay.sablemobbreaker.util.WeldManager;
@@ -21,6 +22,7 @@ import dev.ryanhcode.sable.companion.math.BoundingBox3dc;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.plot.PlotChunkHolder;
 import net.minecraft.core.BlockPos;
+import net.minecraft.network.protocol.game.ClientboundBlockDestructionPacket;
 import net.minecraft.core.Direction;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.ParticleTypes;
@@ -66,7 +68,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
-import com.FrogPlay.sablemobbreaker.util.SubLevelRaycast;
 
 @EventBusSubscriber(modid = SableMobBreaker.MOD_ID)
 public class WeldingTorchHandler {
@@ -91,8 +92,29 @@ public class WeldingTorchHandler {
         BlockPos subLevelLocalPos;
         float progress;
         float subLevelDamageRemainder;
+        boolean pendingBreak;
     }
     private static final java.util.Map<UUID, MiningData> MINING_DATA = new ConcurrentHashMap<>();
+
+    /**
+     * ServerLevel.destroyBlockProgress deliberately excludes the player whose id is
+     * supplied as breakerId. The plasma cutter does not use vanilla's local mining
+     * controller, so explicitly send the destruction stage to its user as well.
+     */
+    private static void sendPlasmaMiningStage(Level level, Player player, BlockPos pos, int stage) {
+        if (pos == null || !(level instanceof ServerLevel serverLevel)) return;
+        int breakerId = player.getId();
+        serverLevel.destroyBlockProgress(breakerId, pos, stage); // other nearby players
+        if (player instanceof ServerPlayer serverPlayer) {
+            serverPlayer.connection.send(new ClientboundBlockDestructionPacket(breakerId, pos, stage));
+        }
+    }
+
+    private static void clearPlasmaMiningStage(Level level, Player player, MiningData data) {
+        if (data != null && data.pos != null && data.subLevel == null) {
+            sendPlasmaMiningStage(level, player, data.pos, -1);
+        }
+    }
 
     @SubscribeEvent
     public static void registerCapabilities(RegisterCapabilitiesEvent event) {
@@ -312,24 +334,25 @@ public class WeldingTorchHandler {
                 BlockState hitState = level.getBlockState(hitPos);
 
                 if (WeldManager.isWelded(level, hitPos)) {
-                    if (data.pos != null && level instanceof ServerLevel serverLevel) {
-                        serverLevel.destroyBlockProgress(player.getId(), data.pos, -1);
-                    }
+                    clearPlasmaMiningStage(level, player, data);
                     data.pos = null;
                     data.state = null;
                     data.subLevel = null;
                     data.subLevelLocalPos = null;
                     data.progress = 0.0F;
                     data.subLevelDamageRemainder = 0.0F;
+                    data.pendingBreak = false;
                     hitSomething = false;
                 } else if (!hitState.isAir() && hitState.getDestroySpeed(level, hitPos) >= 0) {
                     if (!hitPos.equals(data.pos) || data.subLevel != null) {
+                        clearPlasmaMiningStage(level, player, data);
                         data.pos = hitPos.immutable();
                         data.state = hitState;
                         data.subLevel = null;
                         data.subLevelLocalPos = null;
                         data.progress = 0.0F;
                         data.subLevelDamageRemainder = 0.0F;
+                        data.pendingBreak = false;
                     } else {
                         data.state = hitState;
                     }
@@ -352,6 +375,9 @@ public class WeldingTorchHandler {
                     boolean changedTarget = data.subLevel != bestSubLevel
                             || data.subLevelLocalPos == null
                             || !data.subLevelLocalPos.equals(bestLocalPos);
+                    if (data.subLevel == null && data.pos != null) {
+                        clearPlasmaMiningStage(level, player, data);
+                    }
                     data.subLevel = bestSubLevel;
                     data.subLevelLocalPos = bestLocalPos;
                     data.pos = BlockPos.containing(subLevelHit.worldLocation());
@@ -359,6 +385,7 @@ public class WeldingTorchHandler {
                     if (changedTarget) {
                         data.progress = 0.0F;
                         data.subLevelDamageRemainder = 0.0F;
+                        data.pendingBreak = false;
                     }
                     hitSomething = true;
                 }
@@ -405,22 +432,30 @@ public class WeldingTorchHandler {
                         hitSomething = false;
                     }
                 } else {
-                    // Тот же ванильный расчёт, который Minecraft использует при добыче блоков.
-                    float destroyProgress = data.state.getDestroyProgress(player, level, data.pos);
-                    if (destroyProgress > 0.0F && Float.isFinite(destroyProgress)) {
-                        data.progress += destroyProgress;
-                    }
-
-                    if (level instanceof ServerLevel serverLevel) {
-                        if (data.progress > 0.0F) {
-                            // Match vanilla's destroy-progress stage indexing (0..9).
-                            // Stage 0 is visible immediately after mining begins.
-                            int stage = Math.min(9, Math.max(0, (int) (data.progress * 10.0F) - 1));
-                            serverLevel.destroyBlockProgress(player.getId(), data.pos, stage);
+                    // Use vanilla's block hardness calculation, but keep the completed
+                    // destroy stage alive for one server tick before removing the block.
+                    // Without this hold, very soft blocks can receive stage 9 and -1 in
+                    // the same tick, so the client never renders any cracks.
+                    boolean finishMiningNow = data.pendingBreak;
+                    if (!finishMiningNow) {
+                        float destroyProgress = data.state.getDestroyProgress(player, level, data.pos);
+                        if (destroyProgress > 0.0F && Float.isFinite(destroyProgress)) {
+                            data.progress += destroyProgress;
                         }
                     }
 
-                    if (data.progress >= 1.0F) {
+                    if (data.progress > 0.0F) {
+                        int stage = Math.min(9, Math.max(0,
+                                (int) Math.ceil(data.progress * 10.0F) - 1));
+                        sendPlasmaMiningStage(level, player, data.pos, stage);
+                    }
+
+                    if (!finishMiningNow && data.progress >= 1.0F) {
+                        // Hold at stage 9 for at least one complete client render tick.
+                        data.pendingBreak = true;
+                        data.progress = 0.99F;
+                    } else if (finishMiningNow) {
+                        data.pendingBreak = false;
                         List<LivingEntity> entities = level.getEntitiesOfClass(
                                 LivingEntity.class,
                                 new AABB(data.pos).inflate(1.0),
@@ -447,9 +482,7 @@ public class WeldingTorchHandler {
                             level.destroyBlock(data.pos, true, player);
                         }
 
-                        if (level instanceof ServerLevel serverLevel) {
-                            serverLevel.destroyBlockProgress(player.getId(), data.pos, -1);
-                        }
+                        sendPlasmaMiningStage(level, player, data.pos, -1);
 
                         data.progress = 0.0F;
                         OxygenTankItem.setAir(bottle, Math.max(0, air - 10));
@@ -459,21 +492,22 @@ public class WeldingTorchHandler {
             }
 
             if (!hitSomething) {
-                if (data.pos != null && level instanceof ServerLevel serverLevel) {
-                    serverLevel.destroyBlockProgress(player.getId(), data.pos, -1);
-                }
+                clearPlasmaMiningStage(level, player, data);
                 data.progress = 0.0F;
                 data.subLevelDamageRemainder = 0.0F;
+                data.pendingBreak = false;
                 data.pos = null;
                 data.state = null;
                 data.subLevel = null;
                 data.subLevelLocalPos = null;
             }
             } else {
-                MINING_DATA.remove(player.getUUID());
+                MiningData oldMining = MINING_DATA.remove(player.getUUID());
+                clearPlasmaMiningStage(level, player, oldMining);
             }
         } else {
-            MINING_DATA.remove(player.getUUID());
+            MiningData oldMining = MINING_DATA.remove(player.getUUID());
+            clearPlasmaMiningStage(level, player, oldMining);
         }
     }
 
@@ -529,7 +563,8 @@ public class WeldingTorchHandler {
             if (chunk == null) continue;
 
             BlockState state = chunk.getBlockState(localPos);
-            boolean candidate = state.is(ModBlocks.BROKEN_BLOCK.get());
+            boolean pressureCrack = DeepSeasCompat.hasPressureCrack(subId, localPos);
+            boolean candidate = pressureCrack || state.is(ModBlocks.BROKEN_BLOCK.get());
             if (!candidate && !state.isAir()) {
                 BlockEntity be = chunk.getBlockEntity(localPos);
                 int maxHp = BlockHealthManager.getMaxHp(state, be);
@@ -633,6 +668,13 @@ public class WeldingTorchHandler {
         BlockPos blockInChunk = plotGridBlockPos.immutable();
         BlockState state = chunk.getBlockState(blockInChunk);
         BlockEntity blockEntity = chunk.getBlockEntity(blockInChunk);
+
+        // Deep Seas pressure cracks are stored in its own per-submarine ledger.
+        // Each successful welding pulse removes one pressure-crack stage.
+        if (DeepSeasCompat.hasPressureCrack(subId, blockInChunk)) {
+            if (simulate) return true;
+            return DeepSeasCompat.repairPressureCrack(subId, blockInChunk, level);
+        }
 
         BlockHealthManager.SavedBlock saved = BlockHealthManager.getDestroyedBlock(
                 subId, plotGridBlockPos.getX(), y, plotGridBlockPos.getZ());
