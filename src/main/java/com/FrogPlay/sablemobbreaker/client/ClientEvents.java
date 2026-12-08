@@ -9,22 +9,21 @@ import com.FrogPlay.sablemobbreaker.util.WeldGeometry;
 import com.FrogPlay.sablemobbreaker.util.SubLevelRaycast;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
 import net.minecraft.core.BlockPos;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
-import net.minecraft.client.renderer.texture.OverlayTexture;
-import net.minecraft.client.renderer.texture.TextureAtlas;
-import net.minecraft.client.renderer.texture.TextureAtlasSprite;
-import net.minecraft.resources.ResourceLocation;
+import com.mojang.blaze3d.vertex.SheetedDecalTextureGenerator;
+import net.minecraft.client.resources.model.ModelBakery;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.chunk.LevelChunk;
+import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.AABB;
@@ -32,6 +31,7 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.common.EventBusSubscriber;
+import net.neoforged.neoforge.client.model.data.ModelData;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
@@ -156,44 +156,58 @@ public class ClientEvents {
 
         MultiBufferSource.BufferSource buffer = mc.renderBuffers().bufferSource();
 
-        for (var entry : BlockHealthClientData.getAll().entrySet()) {
-            var key = entry.getKey();
-            var data = entry.getValue();
-            if (data.hp() >= data.maxHp()) continue;
+        SubLevelContainer container = SubLevelContainer.getContainer(mc.level);
+        if (container != null) {
+            for (var entry : BlockHealthClientData.getAll().entrySet()) {
+                var key = entry.getKey();
+                var data = entry.getValue();
+                if (data.hp() >= data.maxHp()) continue;
 
-            SubLevel sl = getSubLevel(mc.level, key.subLevelId());
-            if (!(sl instanceof ClientSubLevel clientSubLevel)) continue;
+                SubLevel subLevel = getSubLevel(mc.level, key.subLevelId());
+                if (!(subLevel instanceof ClientSubLevel clientSubLevel)) continue;
 
-            BlockState state = SableMobBreakerClient.getBlockStateAt(key.subLevelId(), key.x(), key.y(), key.z());
-            // A synced HP entry is authoritative. Client-side plot chunks can be
-            // temporarily unavailable while a moving Sable structure is rebuilding
-            // its render sections; do not hide the crack overlay in that case.
-            if (state != null && (state.isAir()
-                    || state.is(com.FrogPlay.sablemobbreaker.block.ModBlocks.BROKEN_BLOCK.get()))) continue;
+                ChunkPos chunkPos = new ChunkPos(key.x() >> 4, key.z() >> 4);
+                if (!container.inBounds(chunkPos)) continue;
+                LevelChunk plotChunk = container.getChunk(chunkPos);
+                if (plotChunk == null) continue;
 
-            double damagedFraction = 1.0D - (double) data.hp() / (double) data.maxHp();
-            // Stage 0 appears after the first HP is lost; keep the mapping aligned
-            // with vanilla's destroy-stage 0..9 progression.
-            int progress = (int) Math.ceil(damagedFraction * 10.0D) - 1;
-            progress = Math.max(0, Math.min(9, progress));
+                BlockPos localPos = new BlockPos(key.x(), key.y(), key.z());
+                BlockState state = plotChunk.getBlockState(localPos);
+                if (state.isAir()
+                        || state.is(com.FrogPlay.sablemobbreaker.block.ModBlocks.BROKEN_BLOCK.get())) continue;
 
-            // Destruction stages are sprites inside the block atlas in modern Minecraft.
-            // Binding the standalone texture path with entityTranslucent does not reliably
-            // resolve the atlas sprite, which made HP cracks invisible on Sable sub-levels.
-            ResourceLocation crackSpriteId = ResourceLocation.withDefaultNamespace("block/destroy_stage_" + progress);
-            TextureAtlasSprite crackSprite = mc.getTextureAtlas(TextureAtlas.LOCATION_BLOCKS).apply(crackSpriteId);
-            VertexConsumer vc = buffer.getBuffer(RenderType.crumbling(TextureAtlas.LOCATION_BLOCKS));
+                double damagedFraction = 1.0D - (double) data.hp() / (double) data.maxHp();
+                int progress = (int) Math.ceil(damagedFraction * 10.0D) - 1;
+                progress = Math.max(0, Math.min(9, progress));
 
-            // Keep this overlay's matrix isolated from other renderers that may have
-            // modified the event pose stack. Sable's transform is already camera-relative.
-            PoseStack crackPoseStack = new PoseStack();
-            Matrix4f subLevelTransform = clientSubLevel.getRenderData()
-                    .getTransformation(cam.x, cam.y, cam.z);
-            crackPoseStack.last().pose().mul(subLevelTransform);
-            crackPoseStack.last().normal().mul(subLevelTransform.normal(new Matrix3f()));
-            crackPoseStack.translate(key.x(), key.y(), key.z());
+                // Use the exact same destroy-stage decal pipeline as vanilla's
+                // LevelRenderer block-breaking overlay (the plasma cutter path).
+                // The old hand-built cube used a generic crumbling render type and
+                // bypassed the vanilla SheetedDecalTextureGenerator, which made
+                // the crack texture invisible on many Sable plot blocks.
+                PoseStack crackPoseStack = new PoseStack();
+                Matrix4f subLevelTransform = clientSubLevel.getRenderData()
+                        .getTransformation(cam.x, cam.y, cam.z);
+                crackPoseStack.last().pose().mul(subLevelTransform);
+                crackPoseStack.last().normal().mul(subLevelTransform.normal(new Matrix3f()));
+                // Sable's chunk renderer applies the inverse rotation-point offset
+                // (getChunkOffset) before applying renderPose. Applying only the
+                // pose matrix leaves overlays displaced by the submarine's pivot,
+                // often far outside the visible structure. Match Sable's block
+                // vertex transform exactly for the vanilla destroy-stage decal.
+                var plotOffset = clientSubLevel.getRenderData().getChunkOffset();
+                crackPoseStack.translate(key.x() + plotOffset.x,
+                        key.y() + plotOffset.y, key.z() + plotOffset.z);
 
-            renderBlockCrackOverlay(crackPoseStack, vc, crackSprite);
+                VertexConsumer stageConsumer = buffer.getBuffer(ModelBakery.DESTROY_TYPES.get(progress));
+                VertexConsumer decalConsumer = new SheetedDecalTextureGenerator(
+                        stageConsumer, crackPoseStack.last(), 1.0F);
+                // BlockRenderDispatcher expects a BlockAndTintGetter, not LevelChunk.
+                // The root ClientLevel supplies tint/lighting context while the state
+                // and position above come from Sable's local plot chunk.
+                mc.getBlockRenderer().renderBreakingTexture(
+                        state, localPos, mc.level, crackPoseStack, decalConsumer, ModelData.EMPTY);
+            }
         }
 
         renderWeldOutline(mc, cam, buffer);
@@ -228,7 +242,8 @@ public class ClientEvents {
         SubLevel subLevel = null;
         BlockPos targetPos = null;
         BlockState targetState = null;
-        if (subHit != null && subHit.distance() <= vanillaDistance + 0.20D) {
+        if (subHit != null && (subHit.distance() <= vanillaDistance + 0.20D
+                || WeldGeometry.isEligible(subHit.state()))) {
             subLevel = subHit.subLevel();
             targetPos = subHit.localPos();
             targetState = subHit.state();
@@ -266,12 +281,18 @@ public class ClientEvents {
         // it for the outline makes the trace drift away from doors/trapdoors.
         PoseStack outlinePoseStack = new PoseStack();
         boolean transformedSubLevel = subLevel instanceof ClientSubLevel;
+        Vec3 renderLocalOffset = Vec3.ZERO;
         if (transformedSubLevel) {
             ClientSubLevel clientSubLevel = (ClientSubLevel) subLevel;
             Matrix4f transform = clientSubLevel.getRenderData()
                     .getTransformation(camera.x, camera.y, camera.z);
             outlinePoseStack.last().pose().mul(transform);
             outlinePoseStack.last().normal().mul(transform.normal(new Matrix3f()));
+            // Sub-level geometry is rendered relative to its rotation point.
+            // Ray/trace math above stays in logical plot coordinates; only the
+            // final vertices are shifted into the same local frame as Sable's mesh.
+            var plotOffset = clientSubLevel.getRenderData().getChunkOffset();
+            renderLocalOffset = new Vec3(plotOffset.x, plotOffset.y, plotOffset.z);
         } else {
             outlinePoseStack.translate(-camera.x, -camera.y, -camera.z);
         }
@@ -293,9 +314,11 @@ public class ClientEvents {
                 // For sub-level doors, the pose matrix above already transforms
                 // local coordinates into camera-relative world coordinates.
                 VertexConsumer lines = buffer.getBuffer(RenderType.lines());
-                lines.addVertex(matrix, (float) p0.x, (float) p0.y, (float) p0.z)
+                Vec3 drawP0 = p0.add(renderLocalOffset);
+                Vec3 drawP1 = p1.add(renderLocalOffset);
+                lines.addVertex(matrix, (float) drawP0.x, (float) drawP0.y, (float) drawP0.z)
                         .setColor((color >> 16) & 255, (color >> 8) & 255, color & 255, (color >>> 24) & 255).setNormal(0, 1, 0);
-                lines.addVertex(matrix, (float) p1.x, (float) p1.y, (float) p1.z)
+                lines.addVertex(matrix, (float) drawP1.x, (float) drawP1.y, (float) drawP1.z)
                         .setColor((color >> 16) & 255, (color >> 8) & 255, color & 255, (color >>> 24) & 255).setNormal(0, 1, 0);
             }
         }
@@ -308,62 +331,6 @@ public class ClientEvents {
         if (lengthSqr < 1.0E-9) return point.distanceToSqr(start);
         double t = Math.max(0.0, Math.min(1.0, point.subtract(start).dot(segment) / lengthSqr));
         return point.distanceToSqr(start.add(segment.scale(t)));
-    }
-
-    private static void renderBlockCrackOverlay(PoseStack poseStack, VertexConsumer vc,
-                                                TextureAtlasSprite sprite) {
-        Matrix4f matrix = poseStack.last().pose();
-        PoseStack.Pose pose = poseStack.last();
-        int light = LightTexture.FULL_BRIGHT;
-        int alpha = 255;
-
-        // The overlay follows the block's local unit cube. Querying the main world
-        // Level with a sub-level-local BlockPos can return an unrelated block shape.
-        float x0 = 0.001F, y0 = 0.001F, z0 = 0.001F;
-        float x1 = 0.999F, y1 = 0.999F, z1 = 0.999F;
-        float u0 = sprite.getU0(), v0 = sprite.getV0();
-        float u1 = sprite.getU1(), v1 = sprite.getV1();
-
-        addCrackQuad(vc, matrix, pose, light, alpha, u0, v0, u1, v1,
-                x0, y0, z0, x1, y0, z0, x1, y1, z0, x0, y1, z0, 0, 0, -1);
-        addCrackQuad(vc, matrix, pose, light, alpha, u0, v0, u1, v1,
-                x1, y0, z1, x0, y0, z1, x0, y1, z1, x1, y1, z1, 0, 0, 1);
-        addCrackQuad(vc, matrix, pose, light, alpha, u0, v0, u1, v1,
-                x0, y0, z1, x0, y0, z0, x0, y1, z0, x0, y1, z1, -1, 0, 0);
-        addCrackQuad(vc, matrix, pose, light, alpha, u0, v0, u1, v1,
-                x1, y0, z0, x1, y0, z1, x1, y1, z1, x1, y1, z0, 1, 0, 0);
-        addCrackQuad(vc, matrix, pose, light, alpha, u0, v0, u1, v1,
-                x0, y0, z1, x1, y0, z1, x1, y0, z0, x0, y0, z0, 0, -1, 0);
-        addCrackQuad(vc, matrix, pose, light, alpha, u0, v0, u1, v1,
-                x0, y1, z0, x1, y1, z0, x1, y1, z1, x0, y1, z1, 0, 1, 0);
-    }
-
-    private static void addCrackQuad(VertexConsumer vc, Matrix4f matrix, PoseStack.Pose pose,
-                                     int light, int alpha, float u0, float v0, float u1, float v1,
-                                     float x0, float y0, float z0,
-                                     float x1, float y1, float z1,
-                                     float x2, float y2, float z2,
-                                     float x3, float y3, float z3,
-                                     float nx, float ny, float nz) {
-        float offsetX = nx * 0.002F;
-        float offsetY = ny * 0.002F;
-        float offsetZ = nz * 0.002F;
-        x0 += offsetX; y0 += offsetY; z0 += offsetZ;
-        x1 += offsetX; y1 += offsetY; z1 += offsetZ;
-        x2 += offsetX; y2 += offsetY; z2 += offsetZ;
-        x3 += offsetX; y3 += offsetY; z3 += offsetZ;
-
-        // The six quads are authored with their first three vertices in the
-        // opposite winding from their outward normals. Reverse the order here so
-        // the block-crumbling render type does not cull every crack face.
-        vc.addVertex(matrix, x0, y0, z0).setColor(255, 255, 255, alpha).setUv(u0, v1)
-                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, nx, ny, nz);
-        vc.addVertex(matrix, x3, y3, z3).setColor(255, 255, 255, alpha).setUv(u0, v0)
-                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, nx, ny, nz);
-        vc.addVertex(matrix, x2, y2, z2).setColor(255, 255, 255, alpha).setUv(u1, v0)
-                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, nx, ny, nz);
-        vc.addVertex(matrix, x1, y1, z1).setColor(255, 255, 255, alpha).setUv(u1, v1)
-                .setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(pose, nx, ny, nz);
     }
 
     private static SubLevel getSubLevel(Level level, UUID id) {

@@ -3,9 +3,11 @@ package com.FrogPlay.sablemobbreaker.util;
 import net.minecraft.core.BlockPos;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.DoorBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
-import net.minecraft.world.level.block.state.BlockState;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.world.level.ChunkPos;
@@ -24,12 +26,15 @@ public final class WeldGeometry {
 
     public static boolean isEligible(BlockState state) {
         if (state == null) return false;
-        if (state.getBlock() instanceof DoorBlock) {
-            return !state.is(BlockTags.WOODEN_DOORS);
-        }
-        if (state.getBlock() instanceof TrapDoorBlock) {
-            return !state.is(BlockTags.WOODEN_TRAPDOORS);
-        }
+        // Use tags rather than vanilla class checks so modded metal doors/hatches
+        // on Sable plots are eligible even when they use their own block classes.
+        boolean doubleDoorState = state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
+                && state.hasProperty(BlockStateProperties.HORIZONTAL_FACING)
+                && state.hasProperty(BlockStateProperties.OPEN);
+        boolean door = state.is(BlockTags.DOORS) || state.getBlock() instanceof DoorBlock || doubleDoorState;
+        if (door) return !state.is(BlockTags.WOODEN_DOORS);
+        boolean trapdoor = state.is(BlockTags.TRAPDOORS) || state.getBlock() instanceof TrapDoorBlock;
+        if (trapdoor) return !state.is(BlockTags.WOODEN_TRAPDOORS);
         return false;
     }
 
@@ -42,22 +47,20 @@ public final class WeldGeometry {
         BlockState first = getBlockState(level, subLevel, origin);
         if (!isEligible(first)) return Set.of();
 
-        Set<BlockPos> found = new LinkedHashSet<>();
-        ArrayDeque<BlockPos> queue = new ArrayDeque<>();
-        queue.add(origin);
-        while (!queue.isEmpty() && found.size() < MAX_BLOCKS) {
-            BlockPos pos = queue.removeFirst();
-            if (!found.add(pos)) continue;
-            for (BlockPos direction : DIRECTIONS) {
-                BlockPos next = pos.offset(direction);
-                if (found.contains(next)) continue;
-                BlockState candidate = getBlockState(level, subLevel, next);
-                if (candidate.getBlock() == first.getBlock() && isEligible(candidate)) {
-                    queue.addLast(next.immutable());
-                }
+        // A door is one logical assembly consisting of its lower and upper state.
+        // Do not flood-fill into a neighbouring door or into an adjacent row of
+        // trapdoors: each hatch is its own weld/unweld target.
+        if (first.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)) {
+            DoubleBlockHalf half = first.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF);
+            BlockPos otherPos = half == DoubleBlockHalf.LOWER ? origin.above() : origin.below();
+            BlockState other = getBlockState(level, subLevel, otherPos);
+            if (other.getBlock() == first.getBlock()
+                    && other.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
+                    && other.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) != half) {
+                return Set.of(origin, otherPos.immutable());
             }
         }
-        return Set.copyOf(found);
+        return Set.of(origin);
     }
 
     public static BlockState getBlockState(Level level, SubLevel subLevel, BlockPos pos) {
@@ -133,16 +136,18 @@ public final class WeldGeometry {
     }
 
     public static AABB bounds(Level level, SubLevel subLevel, Set<BlockPos> blocks) {
+        // Welding progress is drawn around the complete physical block assembly.
+        // Door/hatch collision shapes are thin and can be offset or opened; using
+        // their VoxelShape bounds made the outline collapse onto one panel (or a
+        // single half) on moving Sable structures. Full block AABBs make a two-part
+        // door a continuous 1x2 outline and keep hatches selectable in every state.
         AABB result = null;
         for (BlockPos pos : blocks) {
-            BlockState state = getBlockState(level, subLevel, pos);
-            VoxelShape shape = getShape(level, subLevel, pos, state);
-            for (AABB local : shape.toAabbs()) {
-                AABB world = local.move(pos);
-                result = result == null ? world : result.minmax(world);
-            }
+            AABB blockBounds = new AABB(pos.getX(), pos.getY(), pos.getZ(),
+                    pos.getX() + 1.0D, pos.getY() + 1.0D, pos.getZ() + 1.0D);
+            result = result == null ? blockBounds : result.minmax(blockBounds);
         }
-        return result == null ? bounds(blocks).inflate(0.001) : result.inflate(0.001);
+        return result == null ? bounds(blocks).inflate(0.001D) : result.inflate(0.003D);
     }
 
     public static AABB bounds(Set<BlockPos> blocks) {

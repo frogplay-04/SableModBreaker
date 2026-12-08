@@ -101,6 +101,10 @@ public class CommonEvents {
         if (entity instanceof Mob mob && mob.tickCount % 20 == 0) {
             attachMobGoals(mob);
         }
+        // Simulated's launched plunger is a sticky anchor, not a damage projectile.
+        // It extends ThrowableProjectile, so it must be filtered before the generic
+        // projectile handler (which otherwise damages the ship and discards it).
+        if (isNonDamagingProjectile(entity)) return;
         if (entity instanceof Projectile projectile) {
             handleVanillaProjectile(projectile);
             return;
@@ -109,6 +113,18 @@ public class CommonEvents {
                 || entity.getClass().getName().startsWith("top.ribs.scguns.entity.projectile.")) {
             handleScgunsProjectile(entity);
         }
+    }
+
+
+    private static boolean isNonDamagingProjectile(Entity entity) {
+        if (entity == null) return false;
+        String className = entity.getClass().getName();
+        if (className.equals("dev.simulated_team.simulated.content.entities.launched_plunger.LaunchedPlungerEntity")) {
+            return true;
+        }
+        ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
+        return id != null && id.getNamespace().equals("simulated")
+                && (id.getPath().equals("launched_plunger") || id.getPath().equals("plunger"));
     }
 
     private static void handleVanillaProjectile(Projectile projectile) {

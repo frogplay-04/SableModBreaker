@@ -104,7 +104,8 @@ public final class DoorWeldHandler {
 
         SubLevel targetSubLevel = null;
         BlockPos targetPos = null;
-        if (subHit != null && subHit.distance() <= vanillaDistance + 0.20D) {
+        if (subHit != null && (subHit.distance() <= vanillaDistance + 0.20D
+                || WeldGeometry.isEligible(subHit.state()))) {
             targetSubLevel = subHit.subLevel();
             targetPos = subHit.localPos();
         } else if (vanillaHit instanceof BlockHitResult blockHit) {
@@ -131,7 +132,9 @@ public final class DoorWeldHandler {
             }
 
             String subLevelKey = targetSubLevel == null ? "world" : targetSubLevel.getUniqueId().toString();
-
+            // Use a stable anchor for the whole connected assembly. A two-block door
+            // can be hit on either half while tracing its outer edge; changing halves
+            // must not reset the accumulated welding/unwelding progress.
             BlockPos assemblyAnchor = assembly.stream().min(BlockPos::compareTo).orElse(targetPos);
             String assemblyKey = level.dimension().location() + ":" + subLevelKey + ":"
                     + assemblyAnchor.asLong();

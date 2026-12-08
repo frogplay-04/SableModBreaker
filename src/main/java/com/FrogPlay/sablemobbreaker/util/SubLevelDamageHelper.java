@@ -18,6 +18,8 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.SoundType;
 import net.minecraft.world.level.block.entity.BlockEntity;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
@@ -25,9 +27,90 @@ import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 import dev.ryanhcode.sable.companion.math.BoundingBox3dc;
 
+import java.util.ArrayList;
+import java.util.List;
+
 public class SubLevelDamageHelper {
 
     private static final String RAGDOLL_NAMESPACE = "sable_player_ragdoll";
+
+    private record DamagePart(BlockPos pos, BlockState state) {}
+    private record DamageGroup(BlockPos hpPos, BlockState hpState, BlockEntity hpEntity,
+                               List<DamagePart> parts) {}
+
+    /**
+     * Resolve vanilla two-half blocks (doors and tall blocks) to one shared HP
+     * entry. Both halves remain separate world states, but damage is stored on
+     * the lower half and is mirrored to both render positions.
+     */
+    private static DamageGroup resolveDamageGroup(LevelChunk chunk, BlockPos targetPos, BlockState targetState) {
+        if (targetState.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)) {
+            DoubleBlockHalf half = targetState.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF);
+            BlockPos otherPos = half == DoubleBlockHalf.LOWER ? targetPos.above() : targetPos.below();
+            BlockState otherState = chunk.getBlockState(otherPos);
+            if (otherState.getBlock() == targetState.getBlock()
+                    && otherState.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
+                    && otherState.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) != half) {
+                BlockPos lowerPos = half == DoubleBlockHalf.LOWER ? targetPos.immutable() : otherPos.immutable();
+                BlockState lowerState = chunk.getBlockState(lowerPos);
+                BlockEntity lowerEntity = chunk.getBlockEntity(lowerPos);
+                List<DamagePart> parts = new ArrayList<>(2);
+                if (half == DoubleBlockHalf.LOWER) {
+                    parts.add(new DamagePart(targetPos.immutable(), targetState));
+                    parts.add(new DamagePart(otherPos.immutable(), otherState));
+                } else {
+                    parts.add(new DamagePart(otherPos.immutable(), otherState));
+                    parts.add(new DamagePart(targetPos.immutable(), targetState));
+                }
+                return new DamageGroup(lowerPos, lowerState, lowerEntity, List.copyOf(parts));
+            }
+        }
+        BlockEntity blockEntity = chunk.getBlockEntity(targetPos);
+        return new DamageGroup(targetPos.immutable(), targetState, blockEntity,
+                List.of(new DamagePart(targetPos.immutable(), targetState)));
+    }
+
+    private static CompoundTag saveBlockEntity(Level level, BlockEntity blockEntity) {
+        if (blockEntity == null) return null;
+        try {
+            return blockEntity.saveWithFullMetadata(level.registryAccess());
+        } catch (Throwable t) {
+            SableMobBreaker.LOGGER.error("[SMB] Failed to save NBT for multiblock part: {}", t.toString());
+            return null;
+        }
+    }
+
+    private static void replacePartWithBroken(ServerLevel serverLevel, LevelChunk chunk, PlotChunkHolder holder,
+                                               SubLevel subLevel, java.util.UUID subLevelId,
+                                               DamagePart part, BlockState brokenState) {
+        BlockPos pos = part.pos();
+        BlockState current = chunk.getBlockState(pos);
+        if (current.isAir() || current.is(ModBlocks.BROKEN_BLOCK.get())) return;
+
+        BlockEntity blockEntity = chunk.getBlockEntity(pos);
+        CompoundTag savedNbt = saveBlockEntity(serverLevel, blockEntity);
+        BlockHealthManager.saveDestroyedBlock(subLevelId, pos.getX(), pos.getY(), pos.getZ(), current, savedNbt);
+        try { chunk.removeBlockEntity(pos); } catch (Throwable ignored) {}
+
+        holder.handleBlockChange(pos.getX(), pos.getY(), pos.getZ(), current, brokenState);
+        LevelChunkSection[] sections = chunk.getSections();
+        int sectionIndex = chunk.getSectionIndex(pos.getY());
+        if (sectionIndex < 0 || sectionIndex >= sections.length || sections[sectionIndex] == null) {
+            throw new IllegalStateException("No plot section for multiblock part " + pos);
+        }
+        sections[sectionIndex].setBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, brokenState);
+        BrokenBlockEntity brokenBe = new BrokenBlockEntity(pos.immutable(), brokenState);
+        brokenBe.setOriginalState(current);
+        brokenBe.setOriginalNbt(savedNbt);
+        chunk.setBlockEntity(brokenBe);
+        brokenBe.setChanged();
+        chunk.setUnsaved(true);
+        holder.blockChanged(pos);
+
+        Vec3 worldCenter = subLevel.logicalPose().transformPosition(Vec3.atCenterOf(pos));
+        BlockPos worldBlockPos = BlockPos.containing(worldCenter);
+        RecentBreakTracker.record(serverLevel, worldBlockPos);
+    }
 
     public static boolean damageBlock(Level level, SubLevel subLevel, Vec3 worldPos, int amount) {
         if (level.isClientSide()) return false;
@@ -120,88 +203,65 @@ public class SubLevelDamageHelper {
                 return false;
             }
 
-            BlockState oldState = chunk.getBlockState(targetBlock);
-            if (isIgnoredBlock(oldState) || oldState.isAir() || oldState.is(ModBlocks.BROKEN_BLOCK.get())) {
+            BlockState hitState = chunk.getBlockState(targetBlock);
+            if (isIgnoredBlock(hitState) || hitState.isAir() || hitState.is(ModBlocks.BROKEN_BLOCK.get())) {
                 return false;
             }
 
-            BlockEntity be = chunk.getBlockEntity(targetBlock);
-            int oldHp = BlockHealthManager.getHp(id, targetBlock.getX(), targetBlock.getY(), targetBlock.getZ(), oldState, be);
+            DamageGroup damageGroup = resolveDamageGroup(chunk, targetBlock, hitState);
+            BlockPos hpPos = damageGroup.hpPos();
+            BlockState oldState = damageGroup.hpState();
+            BlockEntity be = damageGroup.hpEntity();
+            if (oldState.isAir() || oldState.is(ModBlocks.BROKEN_BLOCK.get())) return false;
+
             int maxHp = BlockHealthManager.getMaxHp(oldState, be);
-
+            int oldHp = BlockHealthManager.getHp(id, hpPos.getX(), hpPos.getY(), hpPos.getZ(), oldState, be);
+            // Migrate any pre-shared-HP damage already recorded against the other
+            // half: the weaker half determines the new shared pool.
+            for (DamagePart part : damageGroup.parts()) {
+                if (part.pos().equals(hpPos)) continue;
+                int legacyHp = BlockHealthManager.getHp(id, part.pos().getX(), part.pos().getY(),
+                        part.pos().getZ(), part.state(), chunk.getBlockEntity(part.pos()));
+                oldHp = Math.min(oldHp, legacyHp);
+                BlockHealthManager.reset(id, part.pos().getX(), part.pos().getY(), part.pos().getZ());
+            }
+            BlockHealthManager.setHp(id, hpPos.getX(), hpPos.getY(), hpPos.getZ(), oldHp);
             if (oldHp <= 0) return false;
-            int newHp = BlockHealthManager.damage(id, targetBlock.getX(), targetBlock.getY(), targetBlock.getZ(), oldState, amount, be);
+            int newHp = BlockHealthManager.damage(id, hpPos.getX(), hpPos.getY(), hpPos.getZ(), oldState, amount, be);
 
-            BlockPos worldBlockPos = BlockPos.containing(
-                    subLevel.logicalPose().transformPosition(
-                            new Vec3(targetBlock.getX() + 0.5, targetBlock.getY() + 0.5, targetBlock.getZ() + 0.5)));
-
+            Vec3 hitWorldCenter = subLevel.logicalPose().transformPosition(Vec3.atCenterOf(targetBlock));
+            BlockPos worldBlockPos = BlockPos.containing(hitWorldCenter);
 
             if (newHp <= 0) {
                 try {
-                    // Sub-level blocks are stored in Sable's plot chunks, not at their
-                    // transformed world coordinates. Checking ServerLevel.isLoaded(worldBlockPos)
-                    // incorrectly rejects valid sub-level blocks when the visible world chunk
-                    // is not loaded. The plot chunk and holder were already resolved above.
-                    BlockState recheck = chunk.getBlockState(targetBlock);
-                    if (recheck != oldState) return false;
-
-                    CompoundTag savedNbt = null;
-                    if (be != null) {
-                        try {
-                            savedNbt = be.saveWithFullMetadata(level.registryAccess());
-                        } catch (Throwable t) {
-                            SableMobBreaker.LOGGER.error("[SMB] Failed to save NBT for block at {}: {}", targetBlock, t.toString());
+                    // A door/tall multiblock is one damage unit: save every original
+                    // half and replace all halves in the same update, never leave a
+                    // floating top half or a still-solid lower half behind.
+                    for (DamagePart part : damageGroup.parts()) {
+                        BlockState recheck = chunk.getBlockState(part.pos());
+                        if (recheck.getBlock() != part.state().getBlock()) {
+                            throw new IllegalStateException("Multiblock part changed during damage at " + part.pos());
                         }
                     }
-
-                    BlockHealthManager.saveDestroyedBlock(id, targetBlock.getX(), targetBlock.getY(), targetBlock.getZ(), oldState, savedNbt);
-
-                    try {
-                        chunk.removeBlockEntity(targetBlock);
-                    } catch (Throwable ignored) {}
-
-                    RecentBreakTracker.record(serverLevel, worldBlockPos);
-
                     BlockState brokenState = ModBlocks.BROKEN_BLOCK.get().defaultBlockState();
-
-                    try {
-                        holder.handleBlockChange(targetBlock.getX(), targetBlock.getY(), targetBlock.getZ(), oldState, brokenState);
-                    } catch (Throwable t) {
-                        SableMobBreaker.LOGGER.error("[SMB] handleBlockChange failed: {}", t.toString());
+                    for (DamagePart part : damageGroup.parts()) {
+                        replacePartWithBroken(serverLevel, chunk, holder, subLevel, id, part, brokenState);
                     }
-
-                    try {
-                        LevelChunkSection[] sections = chunk.getSections();
-                        int sectionIndex = chunk.getSectionIndex(targetBlock.getY());
-                        if (sectionIndex >= 0 && sectionIndex < sections.length) {
-                            LevelChunkSection section = sections[sectionIndex];
-                            if (section != null) {
-                                section.setBlockState(targetBlock.getX() & 15, targetBlock.getY() & 15, targetBlock.getZ() & 15, brokenState);
-                                BrokenBlockEntity brokenBe = new BrokenBlockEntity(targetBlock.immutable(), brokenState);
-                                brokenBe.setOriginalState(oldState);
-                                brokenBe.setOriginalNbt(savedNbt);
-                                chunk.setBlockEntity(brokenBe);
-                                brokenBe.setChanged();
-                                chunk.setUnsaved(true);
-                                holder.blockChanged(targetBlock);
-                            }
-                        }
-                    } catch (Throwable t) {
-                        SableMobBreaker.LOGGER.error("[SMB] section.setBlockState failed: {}", t.toString());
-                    }
-
-                    BlockHealthManager.setHp(id, targetBlock.getX(), targetBlock.getY(), targetBlock.getZ(), 0);
-
+                    BlockHealthManager.setHp(id, hpPos.getX(), hpPos.getY(), hpPos.getZ(), 0);
                 } catch (Throwable t) {
-                    SableMobBreaker.LOGGER.error("[SMB] Deletion error: {}", t.toString());
+                    SableMobBreaker.LOGGER.error("[SMB] Multiblock destruction failed at {}: {}", targetBlock, t.toString());
                 }
             }
 
-            if (newHp != oldHp) {
-                BlockHealthSyncPacket packet = new BlockHealthSyncPacket(id, targetBlock.getX(), targetBlock.getY(), targetBlock.getZ(), newHp, maxHp);
-                for (ServerPlayer player : serverLevel.players()) {
-                    PacketDistributor.sendToPlayer(player, packet);
+            if (newHp != oldHp || newHp <= 0) {
+                for (DamagePart part : damageGroup.parts()) {
+                    BlockHealthSyncPacket packet = new BlockHealthSyncPacket(id,
+                            part.pos().getX(), part.pos().getY(), part.pos().getZ(), newHp, maxHp);
+                    // Send the same shared HP value for each physical half so both
+                    // blocks draw the same vanilla damage-stage overlay on every client.
+                    for (ServerPlayer player : serverLevel.players()) {
+                        PacketDistributor.sendToPlayer(player, packet);
+                    }
                 }
             }
 
@@ -240,8 +300,11 @@ public class SubLevelDamageHelper {
                 return true;
             }
 
-            BlockEntity be = chunk.getBlockEntity(centerPos);
-            int hp = BlockHealthManager.getHp(id, centerPos.getX(), centerPos.getY(), centerPos.getZ(), state, be);
+            DamageGroup group = resolveDamageGroup(chunk, centerPos, state);
+            BlockPos hpPos = group.hpPos();
+            BlockState hpState = group.hpState();
+            int hp = BlockHealthManager.getHp(id, hpPos.getX(), hpPos.getY(), hpPos.getZ(),
+                    hpState, group.hpEntity());
             return hp <= 0;
         } catch (Throwable t) {
             return true;

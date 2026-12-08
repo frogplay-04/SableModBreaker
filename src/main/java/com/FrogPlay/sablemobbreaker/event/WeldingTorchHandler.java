@@ -46,6 +46,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.AABB;
@@ -664,51 +666,88 @@ public class WeldingTorchHandler {
 
         int localX = plotGridBlockPos.getX() & 15;
         int localZ = plotGridBlockPos.getZ() & 15;
-        // LevelChunk APIs use absolute plot coordinates; only LevelChunkSection uses x/z masked to 0..15.
         BlockPos blockInChunk = plotGridBlockPos.immutable();
         BlockState state = chunk.getBlockState(blockInChunk);
         BlockEntity blockEntity = chunk.getBlockEntity(blockInChunk);
 
-        // Deep Seas pressure cracks are stored in its own per-submarine ledger.
-        // Each successful welding pulse removes one pressure-crack stage.
         if (DeepSeasCompat.hasPressureCrack(subId, blockInChunk)) {
             if (simulate) return true;
             return DeepSeasCompat.repairPressureCrack(subId, blockInChunk, level);
         }
 
-        BlockHealthManager.SavedBlock saved = BlockHealthManager.getDestroyedBlock(
-                subId, plotGridBlockPos.getX(), y, plotGridBlockPos.getZ());
-        if (saved == null && blockEntity instanceof BrokenBlockEntity brokenEntity
-                && brokenEntity.getOriginalState() != null) {
-            saved = new BlockHealthManager.SavedBlock(
-                    brokenEntity.getOriginalState(), brokenEntity.getOriginalNbt());
-        }
-
+        BlockHealthManager.SavedBlock saved = getSavedBrokenBlock(subId, blockInChunk, blockEntity);
         int repairAmount = ModConfig.REPAIR_HP_PER_PULSE.get();
+
         if (saved != null && state.is(ModBlocks.BROKEN_BLOCK.get())) {
+            List<RepairPart> restoreParts = new java.util.ArrayList<>();
+            restoreParts.add(new RepairPart(blockInChunk, saved));
+            BlockPos hpPos = blockInChunk;
+            BlockState hpState = saved.state();
+            CompoundTag hpNbt = saved.nbt();
+
+            if (saved.state().hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)) {
+                DoubleBlockHalf half = saved.state().getValue(BlockStateProperties.DOUBLE_BLOCK_HALF);
+                BlockPos otherPos = half == DoubleBlockHalf.LOWER ? blockInChunk.above() : blockInChunk.below();
+                BlockState otherBrokenState = chunk.getBlockState(otherPos);
+                BlockEntity otherBe = chunk.getBlockEntity(otherPos);
+                BlockHealthManager.SavedBlock otherSaved = getSavedBrokenBlock(subId, otherPos, otherBe);
+                if (!otherBrokenState.is(ModBlocks.BROKEN_BLOCK.get()) || otherSaved == null
+                        || otherSaved.state().getBlock() != saved.state().getBlock()
+                        || !otherSaved.state().hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
+                        || otherSaved.state().getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == half) {
+
+                    return false;
+                }
+                restoreParts.add(new RepairPart(otherPos.immutable(), otherSaved));
+                if (half == DoubleBlockHalf.LOWER) {
+                    hpPos = blockInChunk;
+                    hpState = saved.state();
+                } else {
+                    hpPos = otherPos;
+                    hpState = otherSaved.state();
+                    hpNbt = otherSaved.nbt();
+                }
+            }
+
             if (simulate) return true;
             try {
-                BlockState restoredState = saved.state();
-                holder.handleBlockChange(plotGridBlockPos.getX(), y, plotGridBlockPos.getZ(), state, restoredState);
-                LevelChunkSection[] sections = chunk.getSections();
-                int sectionIndex = chunk.getSectionIndex(y);
-                if (sectionIndex < 0 || sectionIndex >= sections.length || sections[sectionIndex] == null) return false;
-                sections[sectionIndex].setBlockState(localX, y & 15, localZ, restoredState);
-                chunk.removeBlockEntity(blockInChunk);
-
-                BlockEntity restoredBe = null;
-                if (saved.nbt() != null) {
-                    restoredBe = BlockEntity.loadStatic(plotGridBlockPos, restoredState, saved.nbt(), level.registryAccess());
-                    if (restoredBe != null) chunk.setBlockEntity(restoredBe);
-                }
-                chunk.setUnsaved(true);
-                holder.blockChanged(blockInChunk);
-                int maxHp = BlockHealthManager.getMaxHp(restoredState, restoredBe);
+                int maxHp = BlockHealthManager.getMaxHp(hpState, hpNbt);
                 int restoredHp = Math.min(maxHp, repairAmount);
-                BlockHealthManager.setHp(subId, plotGridBlockPos.getX(), y, plotGridBlockPos.getZ(), restoredHp);
-                sendRepairUpdate(serverLevel, plotGridBlockPos, subId, restoredHp, maxHp, hitVec);
-                if (player instanceof ServerPlayer serverPlayer && !isWearingCreateGoggles(serverPlayer)) {
-                    PacketDistributor.sendToPlayer(serverPlayer, new RepairHpNoticePacket(subId, plotGridBlockPos.getX(), y, plotGridBlockPos.getZ(), restoredHp, maxHp));
+
+                for (RepairPart part : restoreParts) {
+                    BlockPos restorePos = part.pos();
+                    BlockState currentBrokenState = chunk.getBlockState(restorePos);
+                    BlockState restoredState = part.saved().state();
+                    holder.handleBlockChange(restorePos.getX(), restorePos.getY(), restorePos.getZ(),
+                            currentBrokenState, restoredState);
+
+                    LevelChunkSection[] sections = chunk.getSections();
+                    int sectionIndex = chunk.getSectionIndex(restorePos.getY());
+                    if (sectionIndex < 0 || sectionIndex >= sections.length || sections[sectionIndex] == null) {
+                        throw new IllegalStateException("No plot section for repaired multiblock part " + restorePos);
+                    }
+                    sections[sectionIndex].setBlockState(restorePos.getX() & 15, restorePos.getY() & 15,
+                            restorePos.getZ() & 15, restoredState);
+                    chunk.removeBlockEntity(restorePos);
+
+                    if (part.saved().nbt() != null) {
+                        BlockEntity restoredBe = BlockEntity.loadStatic(
+                                restorePos, restoredState, part.saved().nbt(), level.registryAccess());
+                        if (restoredBe != null) chunk.setBlockEntity(restoredBe);
+                    }
+                    chunk.setUnsaved(true);
+                    holder.blockChanged(restorePos);
+                    BlockHealthManager.reset(subId, restorePos.getX(), restorePos.getY(), restorePos.getZ());
+                    BlockHealthManager.removeDestroyedBlock(subId, restorePos.getX(), restorePos.getY(), restorePos.getZ());
+                }
+
+                BlockHealthManager.setHp(subId, hpPos.getX(), hpPos.getY(), hpPos.getZ(), restoredHp);
+                for (RepairPart part : restoreParts) {
+                    sendRepairUpdate(serverLevel, part.pos(), subId, restoredHp, maxHp, hitVec);
+                    if (player instanceof ServerPlayer serverPlayer && !isWearingCreateGoggles(serverPlayer)) {
+                        PacketDistributor.sendToPlayer(serverPlayer, new RepairHpNoticePacket(
+                                subId, part.pos().getX(), part.pos().getY(), part.pos().getZ(), restoredHp, maxHp));
+                    }
                 }
                 return true;
             } catch (Throwable t) {
@@ -718,19 +757,65 @@ public class WeldingTorchHandler {
         }
 
         if (state.isAir() || state.is(ModBlocks.BROKEN_BLOCK.get())) return false;
-        int maxHp = BlockHealthManager.getMaxHp(state, blockEntity);
-        int currentHp = BlockHealthManager.getHp(subId, plotGridBlockPos.getX(), y, plotGridBlockPos.getZ(), state, blockEntity);
+
+        List<BlockPos> hpParts = new java.util.ArrayList<>();
+        hpParts.add(blockInChunk);
+        BlockPos hpPos = blockInChunk;
+        BlockState hpState = state;
+        BlockEntity hpEntity = blockEntity;
+        if (state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)) {
+            DoubleBlockHalf half = state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF);
+            BlockPos otherPos = half == DoubleBlockHalf.LOWER ? blockInChunk.above() : blockInChunk.below();
+            BlockState otherState = chunk.getBlockState(otherPos);
+            if (otherState.getBlock() == state.getBlock()
+                    && otherState.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
+                    && otherState.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) != half) {
+                hpParts.add(otherPos.immutable());
+                if (half == DoubleBlockHalf.UPPER) {
+                    hpPos = otherPos;
+                    hpState = otherState;
+                    hpEntity = chunk.getBlockEntity(otherPos);
+                }
+                for (BlockPos partPos : hpParts) {
+                    if (!partPos.equals(hpPos)) {
+                        BlockHealthManager.reset(subId, partPos.getX(), partPos.getY(), partPos.getZ());
+                    }
+                }
+            }
+        }
+
+        int maxHp = BlockHealthManager.getMaxHp(hpState, hpEntity);
+        int currentHp = BlockHealthManager.getHp(subId, hpPos.getX(), hpPos.getY(), hpPos.getZ(), hpState, hpEntity);
         if (currentHp >= maxHp) return false;
         if (simulate) return true;
 
         int newHp = Math.min(maxHp, currentHp + repairAmount);
-        BlockHealthManager.setHp(subId, plotGridBlockPos.getX(), y, plotGridBlockPos.getZ(), newHp);
-        sendRepairUpdate(serverLevel, plotGridBlockPos, subId, newHp, maxHp, hitVec);
-        if (player instanceof ServerPlayer serverPlayer && !isWearingCreateGoggles(serverPlayer)) {
-            PacketDistributor.sendToPlayer(serverPlayer, new RepairHpNoticePacket(subId, plotGridBlockPos.getX(), y, plotGridBlockPos.getZ(), newHp, maxHp));
+        BlockHealthManager.setHp(subId, hpPos.getX(), hpPos.getY(), hpPos.getZ(), newHp);
+        for (BlockPos partPos : hpParts) {
+            sendRepairUpdate(serverLevel, partPos, subId, newHp, maxHp, hitVec);
+            if (player instanceof ServerPlayer serverPlayer && !isWearingCreateGoggles(serverPlayer)) {
+                PacketDistributor.sendToPlayer(serverPlayer, new RepairHpNoticePacket(
+                        subId, partPos.getX(), partPos.getY(), partPos.getZ(), newHp, maxHp));
+            }
         }
         return true;
     }
+
+    private record RepairPart(BlockPos pos, BlockHealthManager.SavedBlock saved) {
+    }
+
+    private static BlockHealthManager.SavedBlock getSavedBrokenBlock(UUID subId,
+                                                                       BlockPos pos, BlockEntity blockEntity) {
+        BlockHealthManager.SavedBlock saved = BlockHealthManager.getDestroyedBlock(
+                subId, pos.getX(), pos.getY(), pos.getZ());
+        if (saved == null && blockEntity instanceof BrokenBlockEntity brokenEntity
+                && brokenEntity.getOriginalState() != null) {
+            saved = new BlockHealthManager.SavedBlock(
+                    brokenEntity.getOriginalState(), brokenEntity.getOriginalNbt());
+        }
+        return saved;
+    }
+
     private static boolean isWearingCreateGoggles(ServerPlayer player) {
         if (isCreateGogglesItem(player.getItemBySlot(EquipmentSlot.HEAD))) return true;
         if (!ModList.get().isLoaded("curios")) return false;
