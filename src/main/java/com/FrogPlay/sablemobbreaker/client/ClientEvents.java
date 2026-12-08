@@ -165,8 +165,11 @@ public class ClientEvents {
             if (!(sl instanceof ClientSubLevel clientSubLevel)) continue;
 
             BlockState state = SableMobBreakerClient.getBlockStateAt(key.subLevelId(), key.x(), key.y(), key.z());
-            if (state == null || state.isAir()
-                    || state.is(com.FrogPlay.sablemobbreaker.block.ModBlocks.BROKEN_BLOCK.get())) continue;
+            // A synced HP entry is authoritative. Client-side plot chunks can be
+            // temporarily unavailable while a moving Sable structure is rebuilding
+            // its render sections; do not hide the crack overlay in that case.
+            if (state != null && (state.isAir()
+                    || state.is(com.FrogPlay.sablemobbreaker.block.ModBlocks.BROKEN_BLOCK.get()))) continue;
 
             double damagedFraction = 1.0D - (double) data.hp() / (double) data.maxHp();
             // Stage 0 appears after the first HP is lost; keep the mapping aligned
@@ -239,8 +242,9 @@ public class ClientEvents {
         var blocks = WeldGeometry.findAssembly(mc.level, subLevel, targetPos);
         if (blocks.isEmpty()) return;
 
+        BlockPos assemblyAnchor = blocks.stream().min(BlockPos::compareTo).orElse(targetPos);
         String key = (subLevel == null ? "world" : subLevel.getUniqueId().toString()) + ":"
-                + targetPos.asLong() + ":" + welding;
+                + assemblyAnchor.asLong() + ":" + welding;
         if (!key.equals(clientWeldAssembly)) {
             clientWeldAssembly = key;
             clientWeldTrace.clear();
@@ -248,7 +252,7 @@ public class ClientEvents {
 
         Vec3 eye = subLevel == null ? mc.player.getEyePosition()
                 : subLevel.logicalPose().transformPositionInverse(mc.player.getEyePosition());
-        AABB box = WeldGeometry.targetBounds(mc.level, subLevel, targetPos);
+        AABB box = WeldGeometry.bounds(mc.level, subLevel, blocks);
         Vec3[][] localEdges = WeldGeometry.visibleFaceEdges(box, eye);
         Vec3 rayEnd = subLevel == null
                 ? eye.add(mc.player.getLookAngle().scale(6.0D))
@@ -449,7 +453,11 @@ public class ClientEvents {
         var stale = new ArrayList<BlockHealthClientData.Key>();
         for (var key : BlockHealthClientData.getAll().keySet()) {
             BlockState state = SableMobBreakerClient.getBlockStateAt(key.subLevelId(), key.x(), key.y(), key.z());
-            if (state == null || state.isAir() || state.is(com.FrogPlay.sablemobbreaker.block.ModBlocks.BROKEN_BLOCK.get())) {
+            // A null state means the moving plot chunk is not currently exposed
+            // by the client container, not that the damaged block disappeared.
+            // Keep its HP entry so the crack overlay can still render from synced data.
+            if (state != null && (state.isAir()
+                    || state.is(com.FrogPlay.sablemobbreaker.block.ModBlocks.BROKEN_BLOCK.get()))) {
                 stale.add(key);
             }
         }

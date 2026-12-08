@@ -124,17 +124,17 @@ public final class DoorWeldHandler {
                 return;
             }
 
-            boolean alreadyWelded = WeldManager.isWelded(level, targetPos, targetState);
+            boolean alreadyWelded = WeldManager.isWelded(level, targetSubLevel, targetPos, targetState);
             if ((welding && alreadyWelded) || (cutting && !alreadyWelded)) {
                 SESSIONS.remove(id);
                 return;
             }
 
             String subLevelKey = targetSubLevel == null ? "world" : targetSubLevel.getUniqueId().toString();
-            // The trace belongs to the exact door/trapdoor block under the crosshair.
-            // The resulting weld operation still applies to the complete connected assembly.
+
+            BlockPos assemblyAnchor = assembly.stream().min(BlockPos::compareTo).orElse(targetPos);
             String assemblyKey = level.dimension().location() + ":" + subLevelKey + ":"
-                    + targetPos.asLong();
+                    + assemblyAnchor.asLong();
 
             Vec3 localEye = targetSubLevel == null
                     ? worldEye
@@ -144,7 +144,7 @@ public final class DoorWeldHandler {
                     || session.welding != welding) {
                 session = new TraceSession(
                         assemblyKey, welding, assembly,
-                        WeldGeometry.targetBounds(level, targetSubLevel, targetPos),
+                        WeldGeometry.bounds(level, targetSubLevel, assembly),
                         localEye, targetSubLevel);
                 SESSIONS.put(id, session);
             }
@@ -184,11 +184,11 @@ public final class DoorWeldHandler {
                 soundLocation = session.subLevel.logicalPose().transformPosition(soundLocation);
             }
             if (welding) {
-                WeldManager.weld(level, session.blocks);
+                WeldManager.weld(level, session.subLevel, session.blocks);
                 level.playSound(null, soundLocation.x, soundLocation.y, soundLocation.z,
                         SoundEvents.FIRE_AMBIENT, SoundSource.BLOCKS, 0.8F, 1.3F);
             } else {
-                WeldManager.unweld(level, session.blocks);
+                WeldManager.unweld(level, session.subLevel, session.blocks);
                 level.playSound(null, soundLocation.x, soundLocation.y, soundLocation.z,
                         SoundEvents.FIRE_EXTINGUISH, SoundSource.BLOCKS, 0.8F, 1.0F);
             }
@@ -223,12 +223,13 @@ public final class DoorWeldHandler {
                 state -> !state.isAir()
         );
 
+        SubLevel targetSubLevel = subHit == null ? null : subHit.subLevel();
         BlockPos targetPos = subHit == null ? event.getPos() : subHit.localPos();
         BlockState targetState = subHit == null
                 ? level.getBlockState(targetPos)
                 : subHit.state();
 
-        if (WeldManager.isWelded(level, targetPos, targetState)) {
+        if (WeldManager.isWelded(level, targetSubLevel, targetPos, targetState)) {
             event.setCanceled(true);
             event.setCancellationResult(cutterUnwelding ? InteractionResult.SUCCESS : InteractionResult.FAIL);
             return;

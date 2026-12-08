@@ -36,15 +36,34 @@ public class SubLevelDamageHelper {
 
     public static boolean damageBlockExact(Level level, SubLevel subLevel, Vec3 worldPos, int amount) {
         if (level.isClientSide()) return false;
-        return damageSingleBlock(level, subLevel, worldPos, amount, true);
+        return damageSingleBlock(level, subLevel, worldPos, amount, true, null);
+    }
+
+    /**
+     * Damages a block using its already-resolved Sable plot coordinate.
+     * Collision callbacks provide this local position directly; avoiding a
+     * world->local floating-point round trip prevents adjacent-block selection.
+     */
+    public static boolean damageBlockLocal(Level level, SubLevel subLevel, BlockPos localBlockPos, int amount) {
+        if (level.isClientSide() || localBlockPos == null) return false;
+        if (subLevel == null || subLevel.isRemoved()) return false;
+        Vec3 worldCenter = subLevel.logicalPose().transformPosition(Vec3.atCenterOf(localBlockPos));
+        return damageSingleBlock(level, subLevel, worldCenter, amount, true, localBlockPos.immutable());
     }
 
     private static boolean damageSingleBlock(Level level, SubLevel subLevel, Vec3 worldPos, int amount, boolean exact) {
+        return damageSingleBlock(level, subLevel, worldPos, amount, exact, null);
+    }
+
+    private static boolean damageSingleBlock(Level level, SubLevel subLevel, Vec3 worldPos, int amount,
+                                             boolean exact, BlockPos forcedLocalPos) {
         try {
             if (subLevel == null || subLevel.isRemoved()) return false;
             if (!(level instanceof ServerLevel serverLevel)) return false;
 
-            Vec3 localPos = subLevel.logicalPose().transformPositionInverse(worldPos);
+            Vec3 localPos = forcedLocalPos == null
+                    ? subLevel.logicalPose().transformPositionInverse(worldPos)
+                    : Vec3.atCenterOf(forcedLocalPos);
             // Exact hits are supplied from a transformed block center. Floating-point
             // inverse transforms can return e.g. 12.499999999 instead of 12.5;
             // BlockPos.containing would then select the neighbouring block. Nudge
@@ -182,9 +201,7 @@ public class SubLevelDamageHelper {
             if (newHp != oldHp) {
                 BlockHealthSyncPacket packet = new BlockHealthSyncPacket(id, targetBlock.getX(), targetBlock.getY(), targetBlock.getZ(), newHp, maxHp);
                 for (ServerPlayer player : serverLevel.players()) {
-                    if (player.distanceToSqr(worldPos.x, worldPos.y, worldPos.z) < 4096) {
-                        PacketDistributor.sendToPlayer(player, packet);
-                    }
+                    PacketDistributor.sendToPlayer(player, packet);
                 }
             }
 
