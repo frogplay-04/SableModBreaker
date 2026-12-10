@@ -25,16 +25,12 @@ import net.minecraft.world.level.Level;
 
 import java.util.List;
 
-public class WeldingTorchItem extends TwoHandedGeoToolItem {
+public class WeldingTorchItem extends Item {
 
     public WeldingTorchItem(Properties properties) {
         super(properties);
     }
 
-    @Override
-    public String getGeoAssetId() {
-        return "welding_torch";
-    }
 
     @Override
     public InteractionResult useOn(UseOnContext context) {

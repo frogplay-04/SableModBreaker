@@ -15,9 +15,3 @@ issueTrackerURL="https://github.com/frogplay-04/SableModBreaker/issues"
 [[mixins]]
 config = "sablemobbreaker.mixins.json"
 
-[[dependencies.sablemobbreaker]]
-    modId="geckolib"
-    type="required"
-    versionRange="[4.9.6,)"
-    ordering="AFTER"
-    side="BOTH"

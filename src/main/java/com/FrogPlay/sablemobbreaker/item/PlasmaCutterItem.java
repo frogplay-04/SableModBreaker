@@ -32,7 +32,7 @@ import net.minecraft.world.level.Level;
 
 import java.util.List;
 
-public class PlasmaCutterItem extends TwoHandedGeoToolItem {
+public class PlasmaCutterItem extends Item {
 
     public static final float MINING_SPEED = 7.0F;
 
@@ -70,10 +70,6 @@ public class PlasmaCutterItem extends TwoHandedGeoToolItem {
         super(properties);
     }
 
-    @Override
-    public String getGeoAssetId() {
-        return "plasma_cutter";
-    }
 
     @Override
     public InteractionResult useOn(UseOnContext context) {

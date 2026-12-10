@@ -7,10 +7,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
 
-/**
- * Uses NeoForge's supported item-arm pose hook. CROSSBOW_HOLD is a native
- * two-handed pose, so PlayerRenderer applies the pose to both arms in third person.
- */
+/** Marks the large tools as two-handed; the humanoid-model mixin supplies the grip pose. */
 public final class TwoHandedToolClientExtensions implements IClientItemExtensions {
     public static final TwoHandedToolClientExtensions INSTANCE = new TwoHandedToolClientExtensions();
 
@@ -20,7 +17,7 @@ public final class TwoHandedToolClientExtensions implements IClientItemExtension
     @Override
     public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
         return TwoHandedToolHelper.isTwoHandedTool(stack)
-                ? HumanoidModel.ArmPose.CROSSBOW_HOLD
+                ? HumanoidModel.ArmPose.ITEM
                 : null;
     }
 }

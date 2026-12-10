@@ -17,8 +17,7 @@
   "client": [
     "client.TwoHandedToolOffhandRenderMixin",
     "client.ItemInHandRendererAccessor",
-    "client.TwoHandedToolHumanoidModelMixin",
-    "client.TwoHandedFirstPersonHandMixin"
+    "client.TwoHandedToolHumanoidModelMixin"
   ],
   "injectors": {
     "defaultRequire": 0
