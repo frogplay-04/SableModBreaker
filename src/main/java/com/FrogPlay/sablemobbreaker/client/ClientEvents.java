@@ -41,6 +41,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.RenderHandEvent;
+import net.neoforged.neoforge.client.event.RenderArmEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.joml.Matrix4f;
@@ -110,9 +111,8 @@ public class ClientEvents {
     }
 
     /**
-     * In first person, replace the ordinary off-hand item render with the left
-     * player arm and move it onto the forward support handle of the main-hand tool.
-     * The off-hand stack itself is retained in inventory; use is blocked server-side.
+     * First person: hide the off-hand item and render the player's support arm instead.
+     * RenderArmEvent below applies the actual arm transform while that arm model is rendered.
      */
     @SubscribeEvent
     public static void onRenderTwoHandedToolOffHand(RenderHandEvent event) {
@@ -124,26 +124,37 @@ public class ClientEvents {
         }
 
         event.setCanceled(true);
-        PoseStack poseStack = event.getPoseStack();
-        poseStack.pushPose();
-        // The Blockbench models put the support grip forward and slightly inward
-        // from the trigger grip. This offsets the left arm into that grip while the
-        // vanilla arm renderer still supplies skin, sleeve, swing and equip motion.
-        float side = player.getMainArm() == HumanoidArm.RIGHT ? 1.0F : -1.0F;
-        poseStack.translate(0.16D * side, 0.06D, -0.18D);
-        poseStack.mulPose(Axis.XP.rotationDegrees(-18.0F));
-        poseStack.mulPose(Axis.YP.rotationDegrees(16.0F * side));
-        poseStack.mulPose(Axis.ZP.rotationDegrees(-8.0F * side));
         ((ItemInHandRendererAccessor) mc.gameRenderer.itemInHandRenderer)
                 .sablemobbreaker$renderPlayerArm(
-                        poseStack,
+                        event.getPoseStack(),
                         event.getMultiBufferSource(),
                         event.getPackedLight(),
                         event.getEquipProgress(),
                         event.getSwingProgress(),
                         player.getMainArm().getOpposite()
                 );
-        poseStack.popPose();
+    }
+
+    /**
+     * The first-person arm is rendered by PlayerRenderer as a single model part.
+     * Rotate and shift the support arm toward the tool's forward grip; the item itself
+     * remains rendered by the normal hand renderer.
+     */
+    @SubscribeEvent
+    public static void onRenderTwoHandedToolSupportArm(RenderArmEvent event) {
+        LocalPlayer player = Minecraft.getInstance().player;
+        if (player == null || event.getPlayer() != player
+                || !TwoHandedToolHelper.isTwoHandedTool(player.getMainHandItem())
+                || event.getArm() != player.getMainArm().getOpposite()) {
+            return;
+        }
+
+        float inward = event.getArm() == HumanoidArm.LEFT ? 1.0F : -1.0F;
+        PoseStack poseStack = event.getPoseStack();
+        poseStack.translate(0.14D * inward, -0.035D, -0.055D);
+        poseStack.mulPose(Axis.XP.rotationDegrees(-26.0F));
+        poseStack.mulPose(Axis.YP.rotationDegrees(17.0F * inward));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(-29.0F * inward));
     }
 
     @SubscribeEvent

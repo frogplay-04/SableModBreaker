@@ -15,7 +15,6 @@
     "client.ClientChunkLoadMixin"
   ],
   "client": [
-    "client.TwoHandedToolPoseMixin",
     "client.TwoHandedToolOffhandRenderMixin",
     "client.ItemInHandRendererAccessor"
   ],

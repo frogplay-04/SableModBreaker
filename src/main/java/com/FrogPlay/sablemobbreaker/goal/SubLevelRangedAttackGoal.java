@@ -176,20 +176,10 @@ public class SubLevelRangedAttackGoal extends Goal {
         mob.getNavigation().stop();
         if (!SubLevelTargetHelper.hasLineOfSight(mob, targetPos)) return;
 
-        if (mob instanceof net.minecraft.world.entity.monster.RangedAttackMob rangedMob) {
-            if (virtualTarget == null) return;
-            Vec3 reachableAim = approachPoint == null ? targetPos : approachPoint;
-            virtualTarget.setPos(reachableAim.x, reachableAim.y, reachableAim.z);
-            if (cooldown > 0) {
-                cooldown--;
-                return;
-            }
-
-            rangedMob.performRangedAttack(virtualTarget, 1.0F);
-            mob.swing(InteractionHand.MAIN_HAND);
-            cooldown = fireCooldownTicks;
-            return;
-        }
+        // Do not call RangedAttackMob.performRangedAttack() with our virtual target.
+        // Vanilla skeletons create arrows through this method; Sable validates the
+        // shooter/weapon context and can reject arrows fired at the synthetic target.
+        // Bow/crossbow/trident attacks are handled below through the actual held item.
 
         if (drawing) {
             drawTicks++;

@@ -24,6 +24,8 @@ import net.minecraft.world.level.Level;
 
 import java.util.List;
 
+import org.jetbrains.annotations.NotNull;
+
 public class WeldingTorchItem extends Item {
 
     public WeldingTorchItem(Properties properties) {
@@ -31,7 +33,7 @@ public class WeldingTorchItem extends Item {
     }
 
     @Override
-    public InteractionResult useOn(UseOnContext context) {
+    public @NotNull InteractionResult useOn(@NotNull UseOnContext context) {
         Player player = context.getPlayer();
         if (player == null || !player.isShiftKeyDown()) return InteractionResult.PASS;
         ItemStack stack = context.getItemInHand();
@@ -45,7 +47,7 @@ public class WeldingTorchItem extends Item {
     }
 
     @Override
-    public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
+    public @NotNull InteractionResultHolder<ItemStack> use(@NotNull Level level, @NotNull Player player, @NotNull InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
         if (!player.isShiftKeyDown()) {
             return InteractionResultHolder.pass(stack);
@@ -62,26 +64,26 @@ public class WeldingTorchItem extends Item {
     }
 
     @Override
-    public boolean isBarVisible(ItemStack stack) {
+    public boolean isBarVisible(@NotNull ItemStack stack) {
         ItemStack bottle = getBottle(stack);
         return !bottle.isEmpty() && WeldingTorchHandler.getFuelAmount(bottle) > 0;
     }
 
     @Override
-    public int getBarWidth(ItemStack stack) {
+    public int getBarWidth(@NotNull ItemStack stack) {
         int fuel = WeldingTorchHandler.getFuelAmount(getBottle(stack));
-        return Math.max(0, Math.min(13, Math.round(13.0F * fuel / FuelTankItem.CAPACITY)));
+        return Math.clamp(Math.round(13.0F * fuel / FuelTankItem.CAPACITY), 0, 13);
     }
 
     @Override
-    public int getBarColor(ItemStack stack) {
+    public int getBarColor(@NotNull ItemStack stack) {
         ItemStack bottle = getBottle(stack);
         if (WeldingTorchHandler.isOxygenBottle(bottle)) return 0xFF0000;
         return 0x00AAFF;
     }
 
     @Override
-    public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> tooltip, TooltipFlag flag) {
+    public void appendHoverText(@NotNull ItemStack stack, @NotNull TooltipContext context, @NotNull List<Component> tooltip, @NotNull TooltipFlag flag) {
         ItemStack bottle = getBottle(stack);
 
         if (isOn(stack)) {
