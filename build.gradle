@@ -15,6 +15,14 @@ repositories {
         name = "NeoForged"
     }
 
+    maven {
+        name = 'GeckoLib'
+        url = 'https://dl.cloudsmith.io/public/geckolib3/geckolib/maven/'
+        content {
+            includeGroup("software.bernie.geckolib")
+        }
+    }
+
     exclusiveContent {
         forRepository {
             maven {
@@ -99,6 +107,7 @@ base {
 
 dependencies {
     implementation "net.neoforged:neoforge:${neo_version}"
+    implementation "software.bernie.geckolib:geckolib-neoforge-1.21.1:${geckolib_version}"
     implementation "dev.ryanhcode.sable:sable-common-${minecraft_version}:${sable_version}"
     implementation("com.simibubi.create:create-1.21.1:6.0.10-280:slim") { transitive = false }
     implementation("net.createmod.ponder:ponder-neoforge:1.0.82+mc1.21.1")

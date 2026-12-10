@@ -13,7 +13,7 @@ import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsE
 public class ClientSetup {
 
     @SubscribeEvent
-    public static void registerItemExtensions(RegisterClientExtensionsEvent event) {
+    public static void registerClientExtensions(RegisterClientExtensionsEvent event) {
         event.registerItem(
                 TwoHandedToolClientExtensions.INSTANCE,
                 SableMobBreaker.WELDING_TORCH.get(),

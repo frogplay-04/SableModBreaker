@@ -1,5 +1,6 @@
 package com.FrogPlay.sablemobbreaker.item;
 
+
 import com.FrogPlay.sablemobbreaker.event.WeldingTorchHandler;
 import com.FrogPlay.sablemobbreaker.menu.WeldingTorchMenu;
 import net.minecraft.ChatFormatting;
@@ -24,16 +25,19 @@ import net.minecraft.world.level.Level;
 
 import java.util.List;
 
-import org.jetbrains.annotations.NotNull;
-
-public class WeldingTorchItem extends Item {
+public class WeldingTorchItem extends TwoHandedGeoToolItem {
 
     public WeldingTorchItem(Properties properties) {
         super(properties);
     }
 
     @Override
-    public @NotNull InteractionResult useOn(@NotNull UseOnContext context) {
+    public String getGeoAssetId() {
+        return "welding_torch";
+    }
+
+    @Override
+    public InteractionResult useOn(UseOnContext context) {
         Player player = context.getPlayer();
         if (player == null || !player.isShiftKeyDown()) return InteractionResult.PASS;
         ItemStack stack = context.getItemInHand();
@@ -47,7 +51,7 @@ public class WeldingTorchItem extends Item {
     }
 
     @Override
-    public @NotNull InteractionResultHolder<ItemStack> use(@NotNull Level level, @NotNull Player player, @NotNull InteractionHand hand) {
+    public InteractionResultHolder<ItemStack> use(Level level, Player player, InteractionHand hand) {
         ItemStack stack = player.getItemInHand(hand);
         if (!player.isShiftKeyDown()) {
             return InteractionResultHolder.pass(stack);
@@ -64,26 +68,26 @@ public class WeldingTorchItem extends Item {
     }
 
     @Override
-    public boolean isBarVisible(@NotNull ItemStack stack) {
+    public boolean isBarVisible(ItemStack stack) {
         ItemStack bottle = getBottle(stack);
         return !bottle.isEmpty() && WeldingTorchHandler.getFuelAmount(bottle) > 0;
     }
 
     @Override
-    public int getBarWidth(@NotNull ItemStack stack) {
+    public int getBarWidth(ItemStack stack) {
         int fuel = WeldingTorchHandler.getFuelAmount(getBottle(stack));
-        return Math.clamp(Math.round(13.0F * fuel / FuelTankItem.CAPACITY), 0, 13);
+        return Math.max(0, Math.min(13, Math.round(13.0F * fuel / FuelTankItem.CAPACITY)));
     }
 
     @Override
-    public int getBarColor(@NotNull ItemStack stack) {
+    public int getBarColor(ItemStack stack) {
         ItemStack bottle = getBottle(stack);
         if (WeldingTorchHandler.isOxygenBottle(bottle)) return 0xFF0000;
         return 0x00AAFF;
     }
 
     @Override
-    public void appendHoverText(@NotNull ItemStack stack, @NotNull TooltipContext context, @NotNull List<Component> tooltip, @NotNull TooltipFlag flag) {
+    public void appendHoverText(ItemStack stack, TooltipContext context, List<Component> tooltip, TooltipFlag flag) {
         ItemStack bottle = getBottle(stack);
 
         if (isOn(stack)) {
