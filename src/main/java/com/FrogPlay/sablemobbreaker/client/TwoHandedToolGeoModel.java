@@ -5,7 +5,7 @@ import com.FrogPlay.sablemobbreaker.item.TwoHandedGeoToolItem;
 import net.minecraft.resources.ResourceLocation;
 import software.bernie.geckolib.model.GeoModel;
 
-/** Resolves the correct GeckoLib geo, texture, and hold animation for each tool. */
+/** Resolves the GeckoLib geo, texture, and hold animation for each two-handed tool. */
 public final class TwoHandedToolGeoModel extends GeoModel<TwoHandedGeoToolItem> {
     private final String assetId;
 
@@ -17,7 +17,7 @@ public final class TwoHandedToolGeoModel extends GeoModel<TwoHandedGeoToolItem> 
     public ResourceLocation getModelResource(TwoHandedGeoToolItem animatable) {
         return ResourceLocation.fromNamespaceAndPath(
                 SableMobBreaker.MOD_ID,
-                "geckolib/models/item/" + this.assetId + ".geo.json"
+                "geo/item/" + this.assetId + ".geo.json"
         );
     }
 
@@ -33,7 +33,7 @@ public final class TwoHandedToolGeoModel extends GeoModel<TwoHandedGeoToolItem> 
     public ResourceLocation getAnimationResource(TwoHandedGeoToolItem animatable) {
         return ResourceLocation.fromNamespaceAndPath(
                 SableMobBreaker.MOD_ID,
-                "geckolib/animations/item/" + this.assetId + ".animation.json"
+                "animations/item/" + this.assetId + ".animation.json"
         );
     }
 }
