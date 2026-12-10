@@ -1,6 +1,7 @@
 package com.FrogPlay.sablemobbreaker.event;
 
 import com.FrogPlay.sablemobbreaker.SableMobBreaker;
+import com.FrogPlay.sablemobbreaker.config.ModConfig;
 import com.FrogPlay.sablemobbreaker.goal.*;
 import com.FrogPlay.sablemobbreaker.util.SubLevelDamageHelper;
 import com.FrogPlay.sablemobbreaker.util.WeaponClassifier;
@@ -118,13 +119,8 @@ public class CommonEvents {
 
     private static boolean isNonDamagingProjectile(Entity entity) {
         if (entity == null) return false;
-        String className = entity.getClass().getName();
-        if (className.equals("dev.simulated_team.simulated.content.entities.launched_plunger.LaunchedPlungerEntity")) {
-            return true;
-        }
         ResourceLocation id = BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType());
-        return id != null && id.getNamespace().equals("simulated")
-                && (id.getPath().equals("launched_plunger") || id.getPath().equals("plunger"));
+        return id != null && ModConfig.IGNORED_PROJECTILE_ENTITY_TYPES.get().contains(id.toString());
     }
 
     private static void handleVanillaProjectile(Projectile projectile) {

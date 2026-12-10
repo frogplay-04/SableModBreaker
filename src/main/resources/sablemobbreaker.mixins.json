@@ -6,8 +6,6 @@
   "mixins": [
     "CrackUtilMixin",
     "SubmarinePressureSystemMixin",
-    "SableCollisionDamageMixin",
-    "LaunchedPlungerEntityMixin",
     "CompartmentTrackerMixin",
     "client.SableBlockUpdateMixin",
     "client.ClientLevelSetBlockMixin",
@@ -16,7 +14,11 @@
     "TrapDoorBlockMixin",
     "client.ClientChunkLoadMixin"
   ],
-  "client": [],
+  "client": [
+    "client.TwoHandedToolPoseMixin",
+    "client.TwoHandedToolOffhandRenderMixin",
+    "client.ItemInHandRendererAccessor"
+  ],
   "injectors": {
     "defaultRequire": 0
   }

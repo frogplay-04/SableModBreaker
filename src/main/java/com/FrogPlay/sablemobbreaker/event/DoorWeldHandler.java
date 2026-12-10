@@ -56,17 +56,17 @@ public final class DoorWeldHandler {
         final boolean welding;
         final Set<BlockPos> blocks;
         final AABB bounds;
-        final Vec3[][] edges;
+        Vec3[][] edges;
         final SubLevel subLevel;
         int missedTargetTicks;
 
         TraceSession(String assemblyKey, boolean welding, Set<BlockPos> blocks,
-                     AABB bounds, Vec3 eye, SubLevel subLevel) {
+                     AABB bounds, Vec3 viewingEye, SubLevel subLevel) {
             this.assemblyKey = assemblyKey;
             this.welding = welding;
             this.blocks = Set.copyOf(blocks);
             this.bounds = bounds;
-            this.edges = WeldGeometry.visibleFaceEdges(bounds, eye);
+            this.edges = WeldGeometry.visibleFaceEdges(bounds, viewingEye);
             this.subLevel = subLevel;
         }
     }
@@ -112,6 +112,10 @@ public final class DoorWeldHandler {
             targetPos = blockHit.getBlockPos();
         }
 
+        Vec3 viewingEye = targetSubLevel == null
+                ? worldEye
+                : targetSubLevel.logicalPose().transformPositionInverse(worldEye);
+
         if (targetPos != null) {
             BlockState targetState = WeldGeometry.getBlockState(level, targetSubLevel, targetPos);
             if (!WeldGeometry.isEligible(targetState)) {
@@ -139,18 +143,17 @@ public final class DoorWeldHandler {
             String assemblyKey = level.dimension().location() + ":" + subLevelKey + ":"
                     + assemblyAnchor.asLong();
 
-            Vec3 localEye = targetSubLevel == null
-                    ? worldEye
-                    : targetSubLevel.logicalPose().transformPositionInverse(worldEye);
-
             if (session == null || !session.assemblyKey.equals(assemblyKey)
                     || session.welding != welding) {
                 session = new TraceSession(
                         assemblyKey, welding, assembly,
                         WeldGeometry.bounds(level, targetSubLevel, assembly),
-                        localEye, targetSubLevel);
+                        viewingEye, targetSubLevel);
                 SESSIONS.put(id, session);
             }
+            // Keep the outline on the side of the panel currently facing the player,
+            // rather than trusting a raycast face that may be mirrored by plot transforms.
+            session.edges = WeldGeometry.visibleFaceEdges(session.bounds, viewingEye);
             session.missedTargetTicks = 0;
         } else {
             if (session == null || session.welding != welding || ++session.missedTargetTicks > 20) {
@@ -162,6 +165,9 @@ public final class DoorWeldHandler {
         Vec3 eye = session.subLevel == null
                 ? worldEye
                 : session.subLevel.logicalPose().transformPositionInverse(worldEye);
+        // Re-evaluate the visible panel side from the active session's own plot,
+        // including short target-loss grace periods while the player is tracing.
+        session.edges = WeldGeometry.visibleFaceEdges(session.bounds, eye);
         Vec3 worldEnd = worldEye.add(worldDirection.scale(REACH));
         Vec3 rayEnd = session.subLevel == null
                 ? worldEnd

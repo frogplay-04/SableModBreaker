@@ -49,7 +49,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -666,10 +665,13 @@ public class WeldingTorchHandler {
 
         int localX = plotGridBlockPos.getX() & 15;
         int localZ = plotGridBlockPos.getZ() & 15;
+        // LevelChunk APIs use absolute plot coordinates; only LevelChunkSection uses x/z masked to 0..15.
         BlockPos blockInChunk = plotGridBlockPos.immutable();
         BlockState state = chunk.getBlockState(blockInChunk);
         BlockEntity blockEntity = chunk.getBlockEntity(blockInChunk);
 
+        // Deep Seas pressure cracks are stored in its own per-submarine ledger.
+        // Each successful welding pulse removes one pressure-crack stage.
         if (DeepSeasCompat.hasPressureCrack(subId, blockInChunk)) {
             if (simulate) return true;
             return DeepSeasCompat.repairPressureCrack(subId, blockInChunk, level);
@@ -678,6 +680,8 @@ public class WeldingTorchHandler {
         BlockHealthManager.SavedBlock saved = getSavedBrokenBlock(subId, blockInChunk, blockEntity);
         int repairAmount = ModConfig.REPAIR_HP_PER_PULSE.get();
 
+        // Restore a destroyed multiblock atomically. If either half of a door is
+        // targeted, both saved halves are restored together with the same HP pool.
         if (saved != null && state.is(ModBlocks.BROKEN_BLOCK.get())) {
             List<RepairPart> restoreParts = new java.util.ArrayList<>();
             restoreParts.add(new RepairPart(blockInChunk, saved));
@@ -695,7 +699,8 @@ public class WeldingTorchHandler {
                         || otherSaved.state().getBlock() != saved.state().getBlock()
                         || !otherSaved.state().hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
                         || otherSaved.state().getValue(BlockStateProperties.DOUBLE_BLOCK_HALF) == half) {
-
+                    // Never recreate just one door half; that would leave a broken or
+                    // floating multiblock after the user has spent repair fuel.
                     return false;
                 }
                 restoreParts.add(new RepairPart(otherPos.immutable(), otherSaved));
@@ -718,16 +723,13 @@ public class WeldingTorchHandler {
                     BlockPos restorePos = part.pos();
                     BlockState currentBrokenState = chunk.getBlockState(restorePos);
                     BlockState restoredState = part.saved().state();
-                    holder.handleBlockChange(restorePos.getX(), restorePos.getY(), restorePos.getZ(),
-                            currentBrokenState, restoredState);
-
-                    LevelChunkSection[] sections = chunk.getSections();
-                    int sectionIndex = chunk.getSectionIndex(restorePos.getY());
-                    if (sectionIndex < 0 || sectionIndex >= sections.length || sections[sectionIndex] == null) {
-                        throw new IllegalStateException("No plot section for repaired multiblock part " + restorePos);
+                    // Go through LevelChunk.setBlockState instead of mutating the
+                    // LevelChunkSection directly. Sable's chunk mixin observes this
+                    // call and rebuilds the physical plot collision data immediately.
+                    BlockState replaced = chunk.setBlockState(restorePos, restoredState, false);
+                    if (replaced == null) {
+                        throw new IllegalStateException("Failed to restore plot block at " + restorePos);
                     }
-                    sections[sectionIndex].setBlockState(restorePos.getX() & 15, restorePos.getY() & 15,
-                            restorePos.getZ() & 15, restoredState);
                     chunk.removeBlockEntity(restorePos);
 
                     if (part.saved().nbt() != null) {
@@ -758,6 +760,8 @@ public class WeldingTorchHandler {
 
         if (state.isAir() || state.is(ModBlocks.BROKEN_BLOCK.get())) return false;
 
+        // Intact two-half blocks share a single HP entry at the lower half. Welding
+        // either half repairs the same pool and syncs the same value to both overlays.
         List<BlockPos> hpParts = new java.util.ArrayList<>();
         hpParts.add(blockInChunk);
         BlockPos hpPos = blockInChunk;

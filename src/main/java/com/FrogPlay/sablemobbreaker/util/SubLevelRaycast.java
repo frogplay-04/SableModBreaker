@@ -4,6 +4,7 @@ package com.FrogPlay.sablemobbreaker.util;
 import dev.ryanhcode.sable.api.sublevel.SubLevelContainer;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -28,6 +29,7 @@ public final class SubLevelRaycast {
             SubLevel subLevel,
             BlockPos localPos,
             BlockState state,
+            Direction face,
             Vec3 worldLocation,
             double distance
     ) {}
@@ -168,10 +170,11 @@ public final class SubLevelRaycast {
                 if (closest == null
                         || hitDistance < closest.distance()) {
 
-                    closest = new Hit(
+                    closest =   new Hit(
                             subLevel,
                             localPos.immutable(),
                             state,
+                            shapeHit.getDirection(),
                             worldHit,
                             hitDistance
                     );

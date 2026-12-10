@@ -22,7 +22,6 @@ import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.Vec3;
 import net.neoforged.neoforge.network.PacketDistributor;
 import dev.ryanhcode.sable.companion.math.BoundingBox3dc;
@@ -92,13 +91,13 @@ public class SubLevelDamageHelper {
         BlockHealthManager.saveDestroyedBlock(subLevelId, pos.getX(), pos.getY(), pos.getZ(), current, savedNbt);
         try { chunk.removeBlockEntity(pos); } catch (Throwable ignored) {}
 
-        holder.handleBlockChange(pos.getX(), pos.getY(), pos.getZ(), current, brokenState);
-        LevelChunkSection[] sections = chunk.getSections();
-        int sectionIndex = chunk.getSectionIndex(pos.getY());
-        if (sectionIndex < 0 || sectionIndex >= sections.length || sections[sectionIndex] == null) {
-            throw new IllegalStateException("No plot section for multiblock part " + pos);
+        // Use the public chunk mutation path. Sable hooks LevelChunk.setBlockState
+        // to refresh the plot's collision/bounds data; writing directly to a section
+        // leaves the server collision cache stale until the block is placed again.
+        BlockState replaced = chunk.setBlockState(pos, brokenState, false);
+        if (replaced == null) {
+            throw new IllegalStateException("Failed to replace plot block with broken state at " + pos);
         }
-        sections[sectionIndex].setBlockState(pos.getX() & 15, pos.getY() & 15, pos.getZ() & 15, brokenState);
         BrokenBlockEntity brokenBe = new BrokenBlockEntity(pos.immutable(), brokenState);
         brokenBe.setOriginalState(current);
         brokenBe.setOriginalNbt(savedNbt);

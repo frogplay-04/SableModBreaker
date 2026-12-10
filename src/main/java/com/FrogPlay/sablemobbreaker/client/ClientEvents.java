@@ -7,12 +7,15 @@ import com.FrogPlay.sablemobbreaker.network.SetTorchStatePacket;
 import com.FrogPlay.sablemobbreaker.network.SetToolUsePacket;
 import com.FrogPlay.sablemobbreaker.util.WeldGeometry;
 import com.FrogPlay.sablemobbreaker.util.SubLevelRaycast;
+import com.FrogPlay.sablemobbreaker.util.TwoHandedToolHelper;
+import com.FrogPlay.sablemobbreaker.mixin.client.ItemInHandRendererAccessor;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.ryanhcode.sable.sublevel.SubLevel;
 import dev.ryanhcode.sable.sublevel.ClientSubLevel;
 import net.minecraft.client.Camera;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.renderer.MultiBufferSource;
@@ -20,6 +23,8 @@ import net.minecraft.client.renderer.RenderType;
 import com.mojang.blaze3d.vertex.SheetedDecalTextureGenerator;
 import net.minecraft.client.resources.model.ModelBakery;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.HumanoidArm;
+import com.mojang.math.Axis;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -35,6 +40,7 @@ import net.neoforged.neoforge.client.model.data.ModelData;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.InputEvent;
 import net.neoforged.neoforge.client.event.RenderGuiEvent;
+import net.neoforged.neoforge.client.event.RenderHandEvent;
 import net.neoforged.neoforge.client.event.RenderLevelStageEvent;
 import net.neoforged.neoforge.network.PacketDistributor;
 import org.joml.Matrix4f;
@@ -101,6 +107,43 @@ public class ClientEvents {
 
     public static void markDirty() {
         tickCounter = 0;
+    }
+
+    /**
+     * In first person, replace the ordinary off-hand item render with the left
+     * player arm and move it onto the forward support handle of the main-hand tool.
+     * The off-hand stack itself is retained in inventory; use is blocked server-side.
+     */
+    @SubscribeEvent
+    public static void onRenderTwoHandedToolOffHand(RenderHandEvent event) {
+        Minecraft mc = Minecraft.getInstance();
+        LocalPlayer player = mc.player;
+        if (player == null || event.getHand() != net.minecraft.world.InteractionHand.OFF_HAND
+                || !TwoHandedToolHelper.isTwoHandedTool(player.getMainHandItem())) {
+            return;
+        }
+
+        event.setCanceled(true);
+        PoseStack poseStack = event.getPoseStack();
+        poseStack.pushPose();
+        // The Blockbench models put the support grip forward and slightly inward
+        // from the trigger grip. This offsets the left arm into that grip while the
+        // vanilla arm renderer still supplies skin, sleeve, swing and equip motion.
+        float side = player.getMainArm() == HumanoidArm.RIGHT ? 1.0F : -1.0F;
+        poseStack.translate(0.16D * side, 0.06D, -0.18D);
+        poseStack.mulPose(Axis.XP.rotationDegrees(-18.0F));
+        poseStack.mulPose(Axis.YP.rotationDegrees(16.0F * side));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(-8.0F * side));
+        ((ItemInHandRendererAccessor) mc.gameRenderer.itemInHandRenderer)
+                .sablemobbreaker$renderPlayerArm(
+                        poseStack,
+                        event.getMultiBufferSource(),
+                        event.getPackedLight(),
+                        event.getEquipProgress(),
+                        event.getSwingProgress(),
+                        player.getMainArm().getOpposite()
+                );
+        poseStack.popPose();
     }
 
     @SubscribeEvent
@@ -268,6 +311,9 @@ public class ClientEvents {
         Vec3 eye = subLevel == null ? mc.player.getEyePosition()
                 : subLevel.logicalPose().transformPositionInverse(mc.player.getEyePosition());
         AABB box = WeldGeometry.bounds(mc.level, subLevel, blocks);
+        // Select the actual outer panel face from the player's current local-space
+        // viewing position. Raycast face directions can be transformed differently
+        // by moving Sable plots; the eye-based face is stable in both world and plots.
         Vec3[][] localEdges = WeldGeometry.visibleFaceEdges(box, eye);
         Vec3 rayEnd = subLevel == null
                 ? eye.add(mc.player.getLookAngle().scale(6.0D))

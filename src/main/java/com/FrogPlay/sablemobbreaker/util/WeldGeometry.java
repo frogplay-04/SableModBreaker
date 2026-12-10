@@ -85,6 +85,20 @@ public final class WeldGeometry {
         Vec3 center = new Vec3((b.minX + b.maxX) * 0.5, (b.minY + b.maxY) * 0.5,
                 (b.minZ + b.maxZ) * 0.5);
         boolean positive = axis == 0 ? eye.x >= center.x : axis == 1 ? eye.y >= center.y : eye.z >= center.z;
+        return faceEdges(b, axis, positive);
+    }
+
+    /** Build the outline on the exact face returned by the block raycast. */
+    public static Vec3[][] visibleFaceEdges(AABB b, net.minecraft.core.Direction face) {
+        int axis = switch (face.getAxis()) {
+            case X -> 0;
+            case Y -> 1;
+            case Z -> 2;
+        };
+        return faceEdges(b, axis, face.getAxisDirection() == net.minecraft.core.Direction.AxisDirection.POSITIVE);
+    }
+
+    private static Vec3[][] faceEdges(AABB b, int axis, boolean positive) {
         double plane = axis == 0 ? (positive ? b.maxX : b.minX)
                 : axis == 1 ? (positive ? b.maxY : b.minY)
                 : (positive ? b.maxZ : b.minZ);
@@ -136,17 +150,22 @@ public final class WeldGeometry {
     }
 
     public static AABB bounds(Level level, SubLevel subLevel, Set<BlockPos> blocks) {
-        // Welding progress is drawn around the complete physical block assembly.
-        // Door/hatch collision shapes are thin and can be offset or opened; using
-        // their VoxelShape bounds made the outline collapse onto one panel (or a
-        // single half) on moving Sable structures. Full block AABBs make a two-part
-        // door a continuous 1x2 outline and keep hatches selectable in every state.
+        // Use the actual outline shape of every door/trapdoor part. Full-cube
+        // bounds place progress edges in empty space around thin door panels;
+        // shape bounds keep every edge on the visible surface in both the world
+        // and Sable's local plot coordinates. Unioning both door halves preserves
+        // one continuous outline for the complete two-block door.
         AABB result = null;
         for (BlockPos pos : blocks) {
-            AABB blockBounds = new AABB(pos.getX(), pos.getY(), pos.getZ(),
-                    pos.getX() + 1.0D, pos.getY() + 1.0D, pos.getZ() + 1.0D);
-            result = result == null ? blockBounds : result.minmax(blockBounds);
+            BlockState state = getBlockState(level, subLevel, pos);
+            VoxelShape shape = getShape(level, subLevel, pos, state);
+            for (AABB local : shape.toAabbs()) {
+                AABB part = local.move(pos);
+                result = result == null ? part : result.minmax(part);
+            }
         }
+        // A defensive fallback for modded doors that expose an empty outline
+        // shape. Normal vanilla and Create door shapes use their real thin panel.
         return result == null ? bounds(blocks).inflate(0.001D) : result.inflate(0.003D);
     }
 
