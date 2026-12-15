@@ -24,6 +24,7 @@ import com.mojang.blaze3d.vertex.SheetedDecalTextureGenerator;
 import net.minecraft.client.resources.model.ModelBakery;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.entity.HumanoidArm;
+import net.minecraft.world.item.ItemStack;
 import com.mojang.math.Axis;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.ChunkPos;
@@ -151,10 +152,20 @@ public class ClientEvents {
 
         float inward = event.getArm() == HumanoidArm.LEFT ? 1.0F : -1.0F;
         PoseStack poseStack = event.getPoseStack();
-        poseStack.translate(0.14D * inward, -0.035D, -0.055D);
-        poseStack.mulPose(Axis.XP.rotationDegrees(-26.0F));
-        poseStack.mulPose(Axis.YP.rotationDegrees(17.0F * inward));
-        poseStack.mulPose(Axis.ZP.rotationDegrees(-29.0F * inward));
+        ItemStack held = player.getMainHandItem();
+        boolean working = held.getItem() instanceof WeldingTorchItem
+                ? WeldingTorchItem.isOn(held)
+                : held.getItem() instanceof PlasmaCutterItem && PlasmaCutterItem.isOn(held);
+        float partialTick = Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(true);
+        float phase = player.tickCount + partialTick;
+        float motion = (float) Math.sin(phase * (working ? 0.85F : 0.16F)) * (working ? 1.2F : 0.35F);
+
+        // Bring the support arm toward the forward grip. GeckoLib animates the tool;
+        // this player-arm hook adds the matching subtle movement to the first-person arm.
+        poseStack.translate(0.18D * inward, -0.05D, -0.09D);
+        poseStack.mulPose(Axis.XP.rotationDegrees(-34.0F + motion));
+        poseStack.mulPose(Axis.YP.rotationDegrees(21.0F * inward));
+        poseStack.mulPose(Axis.ZP.rotationDegrees(-32.0F * inward - motion * 0.35F));
     }
 
     @SubscribeEvent

@@ -17,7 +17,7 @@ public final class TwoHandedToolClientExtensions implements IClientItemExtension
     @Override
     public HumanoidModel.ArmPose getArmPose(LivingEntity entity, InteractionHand hand, ItemStack stack) {
         return TwoHandedToolHelper.isTwoHandedTool(stack)
-                ? HumanoidModel.ArmPose.ITEM
+                ? HumanoidModel.ArmPose.CROSSBOW_HOLD
                 : null;
     }
 }

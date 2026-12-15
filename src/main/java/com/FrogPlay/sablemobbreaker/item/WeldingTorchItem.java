@@ -23,12 +23,73 @@ import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.component.CustomData;
 import net.minecraft.world.level.Level;
 
+
+import com.FrogPlay.sablemobbreaker.client.geo.WeldingTorchGeoRenderer;
+import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
+import net.minecraft.world.item.ItemDisplayContext;
+import software.bernie.geckolib.animatable.GeoItem;
+import software.bernie.geckolib.animatable.SingletonGeoAnimatable;
+import software.bernie.geckolib.animatable.client.GeoRenderProvider;
+import software.bernie.geckolib.animatable.instance.AnimatableInstanceCache;
+import software.bernie.geckolib.animation.AnimatableManager;
+import software.bernie.geckolib.animation.AnimationController;
+import software.bernie.geckolib.animation.PlayState;
+import software.bernie.geckolib.animation.RawAnimation;
+import software.bernie.geckolib.constant.DataTickets;
+import software.bernie.geckolib.util.GeckoLibUtil;
+import java.util.function.Consumer;
+
 import java.util.List;
 
-public class WeldingTorchItem extends Item {
+public class WeldingTorchItem extends Item implements GeoItem {
+
+    private static final RawAnimation HOLD_ANIMATION = RawAnimation.begin().thenLoop("animation.sablemobbreaker.welding_torch.hold");
+    private static final RawAnimation WORK_ANIMATION = RawAnimation.begin().thenLoop("animation.sablemobbreaker.welding_torch.work");
+    private final AnimatableInstanceCache geoCache;
 
     public WeldingTorchItem(Properties properties) {
         super(properties);
+        this.geoCache = GeckoLibUtil.createInstanceCache(this);
+        SingletonGeoAnimatable.registerSyncedAnimatable(this);
+    }
+
+    @Override
+    public AnimatableInstanceCache getAnimatableInstanceCache() {
+        return this.geoCache;
+    }
+
+    @Override
+    public boolean isPerspectiveAware() {
+        return true;
+    }
+
+    @Override
+    public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
+        controllers.add(new AnimationController<>(this, "tool_hold", 4, state -> {
+            ItemDisplayContext perspective = state.getData(DataTickets.ITEM_RENDER_PERSPECTIVE);
+            if (perspective != ItemDisplayContext.FIRST_PERSON_RIGHT_HAND
+                    && perspective != ItemDisplayContext.FIRST_PERSON_LEFT_HAND
+                    && perspective != ItemDisplayContext.THIRD_PERSON_RIGHT_HAND
+                    && perspective != ItemDisplayContext.THIRD_PERSON_LEFT_HAND) {
+                return PlayState.STOP;
+            }
+            ItemStack renderedStack = state.getData(DataTickets.ITEMSTACK);
+            boolean working = renderedStack != null && WeldingTorchItem.isOn(renderedStack);
+            return state.setAndContinue(working ? WORK_ANIMATION : HOLD_ANIMATION);
+        }));
+    }
+
+    @Override
+    public void createGeoRenderer(Consumer<GeoRenderProvider> consumer) {
+        consumer.accept(new GeoRenderProvider() {
+            private WeldingTorchGeoRenderer renderer;
+
+            @Override
+            public BlockEntityWithoutLevelRenderer getGeoItemRenderer() {
+                if (this.renderer == null) this.renderer = new WeldingTorchGeoRenderer();
+                return this.renderer;
+            }
+        });
     }
 
 

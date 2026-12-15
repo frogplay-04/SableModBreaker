@@ -28,6 +28,13 @@ repositories {
         }
     }
 
+
+    maven {
+        url = "https://api.modrinth.com/maven"
+        name = "Modrinth GeckoLib"
+        content { includeGroup "maven.modrinth" }
+    }
+
     maven { url = "https://maven.createmod.net" }
     maven { url = "https://maven.ithundxr.dev/snapshots" }
     maven { url = "https://maven.theillusivec4.top/" }
@@ -98,6 +105,7 @@ base {
 }
 
 dependencies {
+    implementation "maven.modrinth:8BmcQJ2H:fTQxFFMT" // GeckoLib 4.9.5, NeoForge 1.21.1
     implementation "net.neoforged:neoforge:${neo_version}"
     implementation "dev.ryanhcode.sable:sable-common-${minecraft_version}:${sable_version}"
     implementation("com.simibubi.create:create-1.21.1:6.0.10-280:slim") { transitive = false }
